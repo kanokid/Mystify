@@ -2387,6 +2387,7 @@ fn parse_imported_local_episode(it: &Value, data: &Value) -> Option<Track> {
         disc_number: 0,
         playcount: None,
         added_at: parse_added_at(it),
+        #[cfg(feature = "playback")]
         narration: None,
     })
 }
@@ -2478,6 +2479,7 @@ fn build_local_playlist_track(
         disc_number: matched.as_ref().map_or(0, |f| f.disc_number),
         playcount: None,
         added_at,
+        #[cfg(feature = "playback")]
         narration: None,
     }
 }

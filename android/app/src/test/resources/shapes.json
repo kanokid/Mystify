@@ -20,6 +20,7 @@
     "color": 1,
     "copyright": "",
     "label": "",
+    "release_date": "",
     "title": "Tides",
     "total_ms": 200000,
     "tracks": [
@@ -337,6 +338,7 @@
             "start_ms": 2
           }
         ],
+        "translation": null,
         "words": "Ü la"
       }
     ],

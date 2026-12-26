@@ -6,15 +6,20 @@ use crate::catalog::{AlbumRef, ArtistRef, ImageSet, ImageSource, Track};
 use crate::error::SpotifyError;
 use crate::user_data::data_dir;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "playback")]
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+#[cfg(feature = "playback")]
+use std::collections::HashSet;
 use std::fs;
+#[cfg(feature = "playback")]
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 const AUDIO_EXTS: &[&str] = &["mp3", "flac", "ogg", "oga", "wav", "m4a", "aac"];
 pub const LOCAL_ART_PREFIX: &str = "mystify-local-art:";
+#[cfg(feature = "playback")]
 const FOLDER_COVERS: &[&str] = &[
     "cover.jpg",
     "cover.jpeg",
@@ -84,6 +89,7 @@ impl LocalFile {
             disc_number: self.disc_number,
             playcount: None,
             added_at: String::new(),
+            #[cfg(feature = "playback")]
             narration: None,
         }
     }
@@ -366,6 +372,7 @@ pub fn same_track_uri(existing_uri: &str, candidate: &Track) -> bool {
     false
 }
 
+#[cfg(feature = "playback")]
 fn enc_component(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
@@ -378,12 +385,14 @@ fn enc_component(s: &str) -> String {
     out
 }
 
+#[cfg(feature = "playback")]
 fn path_hash(path: &Path) -> String {
     let mut h = DefaultHasher::new();
     path.to_string_lossy().hash(&mut h);
     format!("{:08x}", h.finish() as u32)
 }
 
+#[cfg(feature = "playback")]
 fn parse_stem(stem: &str) -> (String, String) {
     if let Some((artist, title)) = stem.split_once(" - ") {
         let artist = artist.trim();
@@ -395,6 +404,7 @@ fn parse_stem(stem: &str) -> (String, String) {
     ("Local Files".to_string(), stem.trim().to_string())
 }
 
+#[cfg(feature = "playback")]
 fn make_uri(artist: &str, album: &str, title: &str, duration_ms: u64) -> String {
     format!(
         "spotify:local:{}:{}:{}:{}",
@@ -412,6 +422,7 @@ pub fn is_audio_file(path: &Path) -> bool {
         .is_some_and(|ext| AUDIO_EXTS.iter().any(|x| ext.eq_ignore_ascii_case(x)))
 }
 
+#[cfg(feature = "playback")]
 fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(read) = fs::read_dir(dir) else {
         return;
@@ -436,6 +447,7 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// The tags of a file, and where it has none its name and folder. `known` is the
 /// uri it had before: history and queues refer to it, so new tags do not change it.
+#[cfg(feature = "playback")]
 fn local_file_from_path(path: &Path, known: Option<&String>, existing: &HashSet<String>) -> LocalFile {
     let stem = path
         .file_stem()
@@ -478,12 +490,14 @@ fn local_file_from_path(path: &Path, known: Option<&String>, existing: &HashSet<
 /// Scans `folders` recursively, replaces registry entries for those folders and
 /// persists the merged registry. Returns the complete updated registry. Single
 /// audio files may stand among the folders.
+#[cfg(feature = "playback")]
 pub fn scan_and_register(folders: &[PathBuf]) -> Result<Vec<LocalFile>, SpotifyError> {
     let existing = scan(load_registry(), folders)?;
     save_registry(&existing)?;
     Ok(existing)
 }
 
+#[cfg(feature = "playback")]
 fn scan(mut existing: Vec<LocalFile>, folders: &[PathBuf]) -> Result<Vec<LocalFile>, SpotifyError> {
     let mut paths: Vec<PathBuf> = Vec::new();
     // A single file that is gone is no reason to fail. On a disconnected drive it stays known.
@@ -550,12 +564,14 @@ pub fn all_tracks() -> Vec<Track> {
 }
 
 /// Probe embedded artwork only on a caller-selected local path.
+#[cfg(feature = "playback")]
 pub fn embedded_cover(path: &Path) -> Option<Vec<u8>> {
     mystify_audio::local::probe_embedded_cover(path)
 }
 
 /// Returns embedded artwork for a local audio file, or falls back to a standard
 /// folder cover image (`cover.jpg`, `folder.jpg`, `front.jpg`, etc.).
+#[cfg(feature = "playback")]
 pub fn cover_art_for_path(path: &Path) -> Option<Vec<u8>> {
     if let Some(bytes) = embedded_cover(path) {
         return Some(bytes);
@@ -579,6 +595,7 @@ pub fn cover_art_for_path(path: &Path) -> Option<Vec<u8>> {
 
 /// Loads local lyrics for a `spotify:local:` URI from a sibling `.lrc`/`.txt`
 /// file, falling back to embedded lyrics tags (`USLT` / `LYRICS`).
+#[cfg(feature = "playback")]
 pub fn load_local_lyrics(uri: &str) -> Option<crate::lyrics::Lyrics> {
     let path = path_for_uri(uri)?;
     let mut parsed = if let Some((timed, bytes)) = lyric_sidecar(&path) {
@@ -599,6 +616,7 @@ pub fn load_local_lyrics(uri: &str) -> Option<crate::lyrics::Lyrics> {
 
 /// Read an optional bounded user-provided local lyric sidecar using the
 /// guarded local-artwork file policy. No network or folder scan. Comes as UTF-8.
+#[cfg(feature = "playback")]
 pub fn lyric_sidecar(path: &Path) -> Option<(bool, Vec<u8>)> {
     let (timed, bytes) = mystify_audio::local::read_lyric_sidecar(path)?;
     Some((timed, mystify_audio::text::decode(&bytes).into_bytes()))

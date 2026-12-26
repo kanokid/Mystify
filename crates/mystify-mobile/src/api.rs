@@ -279,7 +279,7 @@ mod tests {
             "playlist": PlaylistPage { uri: "spotify:playlist:p".into(), title: "Mornings".into(), description: "Slow".into(), owner: "You".into(), art: art.clone(), color: Some(1), tracks: vec![track.clone()], uids: vec!["u".into()], total_ms: 200_000, ..Default::default() },
             "album": AlbumPage { uri: "spotify:album:b".into(), title: "Tides".into(), artists: vec![artist], artist_names: "Nova Vale".into(), art: art.clone(), color: Some(1), tracks: vec![track.clone()], total_ms: 200_000, year: "2024".into(), ..Default::default() },
             "artist": ArtistPage { uri: "spotify:artist:a".into(), name: "Nova Vale".into(), monthly_listeners: 5, art: art.clone(), header_art: art.clone(), color: Some(1), top_tracks: vec![track], albums: vec![card.clone()], singles: vec![card], ..Default::default() },
-            "lyrics": lyrics::Lyrics { sync_type: "LINE_SYNCED".into(), lines: vec![lyrics::LyricLine { start_ms: 1, end_ms: Some(2), words: "Ü la".into(), syllables: vec![lyrics::Syllable { start: 3, start_ms: 2, end_ms: Some(3) }] }], provider_display_name: Some("Musixmatch".into()), ..Default::default() },
+            "lyrics": lyrics::Lyrics { sync_type: "LINE_SYNCED".into(), lines: vec![lyrics::LyricLine { start_ms: 1, end_ms: Some(2), words: "Ü la".into(), syllables: vec![lyrics::Syllable { start: 3, start_ms: 2, end_ms: Some(3) }], ..Default::default() }], provider_display_name: Some("Musixmatch".into()), ..Default::default() },
             "profile": {"uri": "spotify:user:ana", "username": "ana", "display_name": "Ana", "avatar": art},
             "state": state,
         });

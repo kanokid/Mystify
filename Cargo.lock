@@ -2126,7 +2126,7 @@ dependencies = [
 
 [[package]]
 name = "mystify-mobile"
-version = "0.6.9"
+version = "0.7.3"
 dependencies = [
  "base64 0.22.1",
  "flate2",

@@ -15,7 +15,6 @@ pub mod dj;
 pub mod downloads;
 pub mod error;
 pub mod friends;
-#[cfg(feature = "playback")]
 pub mod local_files;
 pub mod login;
 pub mod lyrics;
