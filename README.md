@@ -8,7 +8,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/Angelydapeely56/Mystify?style=flat-square&color=b69aff&label=release)](https://github.com/Angelydapeely56/Mystify/releases/latest)
 [![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%2F%2011-3787e5?style=flat-square)](#install)
-[![Android 8 and later](https://img.shields.io/badge/Android-8%2B%20%28build%20it%20yourself%29-3ddc84?style=flat-square)](#android)
+[![Android 8 and later](https://img.shields.io/badge/Android-8%2B-3ddc84?style=flat-square)](#android)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-dea584?style=flat-square)](#build-from-source)
 [![MIT license](https://img.shields.io/badge/license-MIT-48c6a9?style=flat-square)](LICENSE)
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Mystify-ff5e5b?style=flat-square&logo=ko-fi&logoColor=white)](https://ko-fi.com/livasky)
@@ -171,7 +171,7 @@ The Android app brings the Liquid Glass look to your phone. You browse and contr
 - Spotify shows its own playback notification.
 - Podcasts, song downloads, themes, and extensions are only in the Windows app.
 
-No Android release is published yet. [Build the Android app](docs/app.md#build-the-android-app) yourself.
+Download the [latest Android APK](https://github.com/kanokid/Mystify/releases), or [build the Android app](docs/app.md#build-the-android-app) yourself.
 
 ## Extensions
 
