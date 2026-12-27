@@ -3,6 +3,7 @@
 
 mod api;
 mod connect;
+mod player;
 mod view;
 include!(concat!(env!("OUT_DIR"), "/connect/mod.rs"));
 
@@ -12,6 +13,8 @@ use jni::sys::{jlong, jstring};
 use jni::JNIEnv;
 use serde_json::{json, Value};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+#[cfg(target_os = "android")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::runtime::Runtime;
@@ -19,6 +22,8 @@ use tokio::runtime::Runtime;
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 static APP: OnceLock<App> = OnceLock::new();
 static ZONE: OnceLock<String> = OnceLock::new();
+#[cfg(target_os = "android")]
+static ANDROID_CONTEXT_READY: AtomicBool = AtomicBool::new(false);
 
 fn string(env: &mut JNIEnv, s: &JString) -> String {
     env.get_string(s).map(Into::into).unwrap_or_default()
@@ -28,14 +33,36 @@ fn answer(env: &mut JNIEnv, v: &Value) -> jstring {
     env.new_string(v.to_string()).map_or(std::ptr::null_mut(), JString::into_raw)
 }
 
+/// cpal's AAudio backend asks Android for the audio service through the context set here.
+fn init_android_context(env: &mut JNIEnv, context: &JObject) {
+    #[cfg(target_os = "android")]
+    {
+        if ANDROID_CONTEXT_READY.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (Ok(vm), Ok(global)) = (env.get_java_vm(), env.new_global_ref(context)) else {
+            ANDROID_CONTEXT_READY.store(false, Ordering::SeqCst);
+            return;
+        };
+        let vm = vm.get_java_vm_pointer() as *mut std::ffi::c_void;
+        let ctx = global.as_obj().as_raw() as *mut std::ffi::c_void;
+        // Your Android context is a process-lifetime global reference; never drop it.
+        std::mem::forget(global);
+        unsafe { ndk_context::initialize_android_context(vm, ctx) };
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = (env, context);
+}
+
 /// Must run before the others. A second call changes nothing.
 #[no_mangle]
 pub extern "system" fn Java_app_mystify_android_core_Native_init(
-    mut env: JNIEnv, _: JClass, folder: JString, key: JByteArray, language: JString, zone: JString,
+    mut env: JNIEnv, _: JClass, folder: JString, key: JByteArray, language: JString, zone: JString, context: JObject,
 ) {
     if APP.get().is_some() {
         return;
     }
+    init_android_context(&mut env, &context);
     let (folder, language, zone) = (string(&mut env, &folder), string(&mut env, &language), string(&mut env, &zone));
     let key = env.convert_byte_array(&key).unwrap_or_default();
     mystify_core::user_data::set_data_home(folder.into());

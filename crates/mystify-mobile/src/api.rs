@@ -1,11 +1,13 @@
 //! Every operation the interface can ask for: a name and JSON in, JSON out.
 
 use crate::connect::{Connect, Play};
+use crate::player::state_value;
 use mystify_core::{actions, auth::login_rejected, catalog, login, lyrics};
 use mystify_core::{ApiClient, AuthSession, Pathfinder, SpClient, SpotifyError};
+use mystify_player::{Player, PlayerCommand, RepeatMode};
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 
 /// Labels that the interface has words for. The text of an error can contain addresses and tokens.
 #[derive(Debug, PartialEq)]
@@ -49,6 +51,7 @@ struct Account {
 #[derive(Default)]
 pub struct App {
     account: RwLock<Option<Account>>,
+    player: Mutex<Option<Player>>,
 }
 
 fn text<'a>(args: &'a Value, key: &str) -> &'a str {
@@ -67,6 +70,26 @@ fn playable_context(uri: String, me: Option<&str>) -> String {
     }
 }
 
+/// Tracks of the context the listener asked to play in Mystify's own player.
+async fn context_tracks(a: &Account, context: &str, me: Option<&str>) -> Result<(String, Vec<catalog::Track>), Problem> {
+    if context == catalog::COLLECTION_TRACKS_URI || context.ends_with(":collection") {
+        let page = catalog::load_liked_songs_for(&a.sp, &a.api, me).await?;
+        let title = if page.title.is_empty() { "Liked Songs".into() } else { page.title };
+        Ok((title, page.tracks))
+    } else if context.starts_with("spotify:playlist:") {
+        let page = catalog::load_playlist_for(&a.sp, &a.api, context, me).await?;
+        Ok((page.title, page.tracks))
+    } else if context.starts_with("spotify:album:") {
+        let page = catalog::load_album(&a.pf, context).await?;
+        Ok((page.title, page.tracks))
+    } else if context.starts_with("spotify:artist:") {
+        let page = catalog::load_artist(&a.pf, context).await?;
+        Ok((page.name, page.top_tracks))
+    } else {
+        Err(Problem("not_found"))
+    }
+}
+
 impl App {
     fn account(&self) -> Result<Account, Problem> {
         self.account.read().unwrap_or_else(|e| e.into_inner()).clone().ok_or(Problem("signed_out"))
@@ -76,7 +99,107 @@ impl App {
         self.account().ok().map(|a| a.connect)
     }
 
+    fn current_player(&self) -> Option<Player> {
+        self.player.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn stop_player(&self) {
+        if let Some(player) = self.player.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            player.stop();
+        }
+    }
+
+    /// Starts Mystify's own player on the first native request, with a full volume.
+    fn ensure_player(&self, a: &Account) -> Player {
+        let mut player = self.player.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = player.as_ref() {
+            return existing.clone();
+        }
+        let fresh = Player::spawn(a.session.clone());
+        fresh.set_volume(1.0);
+        *player = Some(fresh.clone());
+        fresh
+    }
+
+    fn with_player(&self, command: impl FnOnce(&Player)) -> Answer {
+        if let Some(player) = self.current_player() {
+            command(&player);
+        }
+        Ok(Value::Null)
+    }
+
+    fn player_state(&self) -> Answer {
+        let Some(player) = self.current_player() else { return Ok(Value::Null) };
+        let state = player.snapshot();
+        Ok(state_value(Some(state.as_ref())))
+    }
+
+    async fn play_native(&self, a: &Account, args: &Value) -> Answer {
+        let context = text(args, "context");
+        let track_uri = text(args, "track");
+        let shuffle = args["shuffle"].as_bool();
+        let me = a.session.username().filter(|n| n != "me");
+        let player = self.ensure_player(a);
+        if !context.is_empty() {
+            let (label, tracks) = context_tracks(a, context, me.as_deref()).await?;
+            if !tracks.is_empty() {
+                let index = if track_uri.is_empty() { Some(0) } else { tracks.iter().position(|t| t.uri == track_uri) };
+                if let Some(index) = index {
+                    if let Some(on) = shuffle {
+                        player.set_shuffle(on);
+                    }
+                    player.play_context(label, context.to_string(), tracks, index);
+                    return Ok(Value::Null);
+                }
+            }
+        }
+        if track_uri.is_empty() {
+            return Err(Problem("unavailable"));
+        }
+        // A single song, or one that is no longer in the loaded list.
+        let track = catalog::load_track(&a.pf, track_uri).await?;
+        if let Some(on) = shuffle {
+            player.set_shuffle(on);
+        }
+        player.play_track(track);
+        Ok(Value::Null)
+    }
+
+    async fn queue_native(&self, a: &Account, args: &Value) -> Answer {
+        let uri = text(args, "uri");
+        if !uri.starts_with("spotify:track:") {
+            return Err(Problem("unavailable"));
+        }
+        let track = catalog::load_track(&a.pf, uri).await?;
+        let player = self.ensure_player(a);
+        if args["next"].as_bool().unwrap_or(false) {
+            player.play_next(track);
+        } else {
+            player.add_to_queue(track);
+        }
+        Ok(Value::Null)
+    }
+
+    async fn skip_to_native(&self, a: &Account, args: &Value) -> Answer {
+        let uri = text(args, "uri");
+        let Some(player) = self.current_player() else { return Ok(Value::Null) };
+        let state = player.snapshot();
+        if state.now_playing.as_ref().is_some_and(|t| t.uri == uri) {
+            return Ok(Value::Null);
+        }
+        if let Some(index) = state.upcoming.iter().position(|item| item.track.uri == uri) {
+            player.play_upcoming(index);
+            return Ok(Value::Null);
+        }
+        if uri.starts_with("spotify:track:") {
+            let track = catalog::load_track(&a.pf, uri).await?;
+            player.play_track(track);
+        }
+        Ok(Value::Null)
+    }
+
     fn enter(&self, session: AuthSession) {
+        self.stop_player();
         let api = ApiClient::from_session(&session);
         let id = mystify_core::user_data::stable_device_id();
         let account = Account {
@@ -132,6 +255,7 @@ impl App {
             }
             "login_poll" => return self.login_poll(args).await,
             "logout" => {
+                self.stop_player();
                 if let Some(a) = self.account.write().unwrap_or_else(|e| e.into_inner()).take() {
                     a.connect.enable(false);
                 }
@@ -180,6 +304,36 @@ impl App {
                 let mut play: Play = serde_json::from_value(args.clone()).map_err(|_| Problem("failed"))?;
                 play.context = playable_context(play.context, me);
                 a.connect.play(text(args, "target"), &play).await?;
+                Ok(Value::Null)
+            }
+            "player_state" => self.player_state(),
+            "player_play" => return self.play_native(a, args).await,
+            "player_queue" => return self.queue_native(a, args).await,
+            "player_skip_to" => return self.skip_to_native(a, args).await,
+            "player_toggle" => self.with_player(|p| p.toggle_pause()),
+            "player_pause" => self.with_player(|p| p.send(PlayerCommand::SetPaused(true))),
+            "player_resume" => self.with_player(|p| p.send(PlayerCommand::SetPaused(false))),
+            "player_next" => self.with_player(|p| p.next()),
+            "player_previous" => self.with_player(|p| p.previous()),
+            "player_seek" => {
+                let ms = args["ms"].as_u64().unwrap_or(0);
+                self.with_player(|p| p.seek_ms(ms))
+            }
+            "player_shuffle" => self.with_player(|p| p.set_shuffle(flag)),
+            "player_repeat" => {
+                let mode = match text(args, "mode") {
+                    "track" => RepeatMode::Track,
+                    "context" => RepeatMode::Context,
+                    _ => RepeatMode::Off,
+                };
+                self.with_player(|p| p.set_repeat(mode))
+            }
+            "player_volume" => {
+                let volume = args["volume"].as_f64().unwrap_or(1.0) as f32;
+                self.with_player(|p| p.set_volume(volume))
+            }
+            "player_stop" => {
+                self.stop_player();
                 Ok(Value::Null)
             }
             _ => self.control(&a.connect, op, args, flag).await,
@@ -244,7 +398,7 @@ mod tests {
     #[tokio::test]
     async fn nothing_works_before_sign_in() {
         let app = App::default();
-        for op in ["home", "play", "library", "nonsense"] {
+        for op in ["home", "play", "library", "player_state", "nonsense"] {
             assert_eq!(app.call(op, &json!({})).await, Err(Problem("signed_out")), "{op}");
         }
     }
@@ -268,6 +422,24 @@ mod tests {
         let mut state = crate::view::State::default();
         crate::view::apply(&mut state, &crate::view::tests::cluster(true), "me", 10_000);
         state.devices.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut next = track.clone();
+        next.uri = "spotify:track:q".into();
+        next.title = "Paper Lanterns".into();
+        let mut playing = mystify_player::PlayerState {
+            now_playing: Some(track.clone()),
+            context_uri: "spotify:album:b".into(),
+            context_label: "Tides".into(),
+            shuffle: true,
+            repeat: mystify_player::RepeatMode::Context,
+            playing: true,
+            position_ms: 4_000,
+            duration_ms: 200_000,
+            ..Default::default()
+        };
+        playing.upcoming = std::sync::Arc::new(vec![mystify_player::UpcomingItem {
+            source: mystify_player::UpcomingSource::UserQueue(0),
+            track: next,
+        }]);
         let shapes = json!({
             "home": HomeData {
                 greeting: "Good evening".into(), chips: vec![HomeChip { id: "music".into(), label: "Music".into() }],
@@ -282,6 +454,7 @@ mod tests {
             "lyrics": lyrics::Lyrics { sync_type: "LINE_SYNCED".into(), lines: vec![lyrics::LyricLine { start_ms: 1, end_ms: Some(2), words: "Ü la".into(), syllables: vec![lyrics::Syllable { start: 3, start_ms: 2, end_ms: Some(3) }], ..Default::default() }], provider_display_name: Some("Musixmatch".into()), ..Default::default() },
             "profile": {"uri": "spotify:user:ana", "username": "ana", "display_name": "Ana", "avatar": art},
             "state": state,
+            "native_state": crate::player::state_value_at(Some(&playing), 10_000),
         });
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../android/app/src/test/resources/shapes.json");
         if std::env::var_os("MYSTIFY_WRITE_SHAPES").is_some() {

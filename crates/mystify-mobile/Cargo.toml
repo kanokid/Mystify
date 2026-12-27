@@ -8,8 +8,9 @@ license.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# Without `playback`: this app controls Spotify and never fetches or decrypts songs itself.
 mystify-core = { path = "../mystify-core", default-features = false }
+# The experimental native playback mode uses Mystify's own Rust player.
+mystify-player = { path = "../mystify-player" }
 serde.workspace = true
 serde_json.workspace = true
 reqwest = { workspace = true, features = ["rustls-tls-webpki-roots"] }
@@ -21,6 +22,9 @@ flate2 = "1"
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 jni = { version = "0.21", default-features = false }
+
+[target.'cfg(target_os = "android")'.dependencies]
+ndk-context = "0.1"
 
 [build-dependencies]
 protobuf-codegen = "3.7"

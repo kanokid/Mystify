@@ -8,7 +8,7 @@ license.workspace = true
 lab = ["mystify-audio/lab"]
 
 [dependencies]
-mystify-core = { path = "../mystify-core" }
+mystify-core = { path = "../mystify-core", default-features = false, features = ["playback"] }
 mystify-audio = { path = "../mystify-audio" }
 tokio.workspace = true
 serde.workspace = true

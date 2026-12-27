@@ -346,6 +346,48 @@
     "provider_display_name": "Musixmatch",
     "sync_type": "LINE_SYNCED"
   },
+  "native_state": {
+    "error": null,
+    "error_serial": 0,
+    "format_label": "",
+    "player": {
+      "album_uri": "spotify:album:b",
+      "artist_uri": "spotify:artist:a",
+      "as_of_ms": 10000,
+      "buffering": false,
+      "can_seek": true,
+      "can_skip_next": true,
+      "can_skip_prev": true,
+      "context_title": "Tides",
+      "context_uri": "spotify:album:b",
+      "duration_ms": 200000,
+      "next": [
+        {
+          "artist": "Nova Vale",
+          "image": "https://i.scdn.co/image/a",
+          "queued": true,
+          "title": "Paper Lanterns",
+          "uid": "",
+          "uri": "spotify:track:q"
+        }
+      ],
+      "playing": true,
+      "position_ms": 4000,
+      "repeat_context": true,
+      "repeat_track": false,
+      "shuffle": true,
+      "song": {
+        "artist": "Nova Vale",
+        "image": "https://i.scdn.co/image/a",
+        "queued": false,
+        "title": "Low Sun",
+        "uid": "",
+        "uri": "spotify:track:a"
+      },
+      "speed": 1.0
+    },
+    "volume": 0.800000011920929
+  },
   "playlist": {
     "art": {
       "sources": [
