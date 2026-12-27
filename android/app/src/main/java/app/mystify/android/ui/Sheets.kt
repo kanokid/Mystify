@@ -88,10 +88,19 @@ fun DevicesSheet(model: MystifyModel, connect: ConnectState, close: () -> Unit) 
     SheetTitle("Play on")
     val native by model.playback.nativeMode.collectAsStateWithLifecycle()
     if (native) {
-        Text(
-            "Mystify is playing on this phone with its own engine. Switch Playback engine to Spotify app in Settings to use Spotify Connect devices.",
-            Modifier.padding(24.dp, 4.dp, 24.dp, 12.dp), Muted, style = MaterialTheme.typography.bodyMedium,
-        )
+        val target by model.playback.connectTarget.collectAsStateWithLifecycle()
+        DeviceLine("This phone", Icons.Rounded.PhoneAndroid, target == null, "Mystify's engine") { model.control { moveTo(null) }; close() }
+        connect.devices.forEach { d ->
+            DeviceLine(d.name, deviceIcon(d.kind), target == d.id) { model.control { moveTo(d) }; close() }
+        }
+        val selected = connect.devices.find { it.id == target }
+        selected?.volume?.let { volume ->
+            var level by remember(selected.id, volume) { mutableFloatStateOf(volume) }
+            Row(Modifier.padding(24.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = Muted)
+                Slider(level, { level = it }, Modifier.padding(start = 14.dp).semantics { contentDescription = "Volume" }, onValueChangeFinished = { model.control { volume(selected, level) } })
+            }
+        }
     } else {
         val phone = connect.devices.find { model.playback.isThisPhone(it) }
         val nothingElse = connect.devices.none { it.active }

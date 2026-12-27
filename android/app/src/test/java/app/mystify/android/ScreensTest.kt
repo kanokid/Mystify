@@ -180,6 +180,31 @@ class ScreensTest {
     }
 
     @Test
+    fun nativeDevicesSheetListsConnectDevices() {
+        fill()
+        val started = System.currentTimeMillis()
+        val native = FakeNativePlayer().apply {
+            state.value = NativeState(
+                RemotePlayer(
+                    contextUri = "spotify:playlist:c0", contextTitle = "Mornings",
+                    song = RemoteSong("spotify:track:0", "u0", songs[0].first, songs[0].second, covers[0]),
+                    playing = true, positionMs = 62_000, asOfMs = started, durationMs = 214_000,
+                ),
+            )
+        }
+        val model = show(native = native, nativeMode = true)
+        rule.waitUntil(5_000) { model.playback.now.value != null }
+        rule.onNode(hasClickAction() and hasAnyDescendant(hasContentDescription("Next"))).performClick()
+        pass(400)
+        rule.onNodeWithText("Mystify on this phone").performClick()
+        pass(500)
+        rule.onNodeWithText("Play on").assertIsDisplayed()
+        rule.onNodeWithText("Desk").assertIsDisplayed()
+        rule.onNodeWithText("Living Room").assertIsDisplayed()
+        shot("18-native-devices")
+    }
+
+    @Test
     fun nativePlaybackAndPlaybackEngineSettings() {
         fill()
         val started = System.currentTimeMillis()

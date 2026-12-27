@@ -41,6 +41,7 @@ fun PlayerScreen(
 ) {
     var view by remember { mutableStateOf(View.COVER) }
     val native by model.playback.nativeMode.collectAsStateWithLifecycle()
+    val target by model.playback.connectTarget.collectAsStateWithLifecycle()
     val pull = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val far = with(LocalDensity.current) { 140.dp.toPx() }
@@ -112,16 +113,29 @@ fun PlayerScreen(
             Row(Modifier.padding(top = 8.dp, bottom = 14.dp).fillMaxWidth().glass(CircleShape, White.copy(alpha = 0.06f)).height(54.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 RoundButton(Icons.Rounded.Lyrics, "Lyrics", { view = if (view == View.LYRICS) View.COVER else View.LYRICS }, tint = if (view == View.LYRICS) Accent else White)
                 val device = connect.devices.find { it.active }
-                val here = native || now.local || device == null || model.playback.isThisPhone(device)
+                val targetDevice = connect.devices.find { it.id == target }
+                val originalHere = now.local || device == null || model.playback.isThisPhone(device)
+                val icon = when {
+                    now.local || (native && target == null) || (!native && originalHere) -> Icons.Rounded.PhoneAndroid
+                    native && target != null -> targetDevice?.let { deviceIcon(it.kind) } ?: Icons.Rounded.Speaker
+                    else -> device?.let { deviceIcon(it.kind) } ?: Icons.Rounded.Speaker
+                }
+                val label = when {
+                    now.local -> "This phone"
+                    native && target != null -> targetDevice?.name ?: "Spotify Connect"
+                    native -> "Mystify on this phone"
+                    originalHere -> "This phone"
+                    else -> device.name
+                }
                 Row(
                     Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
-                        .clickable(enabled = !native, onClickLabel = "Choose a device", onClick = devices),
+                        .clickable(onClickLabel = "Choose a device", onClick = devices),
                     Arrangement.Center, Alignment.CenterVertically,
                 ) {
-                    Icon(if (here) Icons.Rounded.PhoneAndroid else deviceIcon(device!!.kind), null, Modifier.size(18.dp), Muted)
+                    Icon(icon, null, Modifier.size(18.dp), Muted)
                     Text(
-                        if (native) "Mystify on this phone" else if (here) "This phone" else device!!.name,
-                        Modifier.padding(start = 8.dp), Muted, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        label, Modifier.padding(start = 8.dp), Muted, style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
                 RoundButton(Icons.AutoMirrored.Rounded.QueueMusic, "Queue", { view = if (view == View.QUEUE) View.COVER else View.QUEUE }, tint = if (view == View.QUEUE) Accent else White)

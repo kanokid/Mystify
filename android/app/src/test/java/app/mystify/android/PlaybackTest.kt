@@ -220,6 +220,48 @@ class PlaybackTest {
     }
 
     @Test
+    fun nativeModeCanSwitchToAConnectDeviceAndReturn() = runTest {
+        val native = FakeNativePlayer()
+        val mode = MutableStateFlow(true)
+        val w = World(this, listOf(DESK, HERE), native = native, nativeMode = mode).apply { obedient() }
+        native.state.value = NativeState(
+            RemotePlayer(
+                contextUri = "spotify:album:b", contextTitle = "Tides",
+                song = RemoteSong("spotify:track:a", "", "Low Sun", "Nova Vale", "", false),
+                playing = true, positionMs = 500, asOfMs = 5_000, durationMs = 200_000, shuffle = true,
+            ),
+        )
+        w.playback.setScreenVisible(true)
+        runCurrent()
+        assertEquals("Low Sun", w.playback.now.value?.song?.title)
+
+        w.playback.moveTo(DESK)
+        runCurrent()
+        assertEquals("desk", w.playback.connectTarget.value)
+        assertTrue("native pauses when a Connect device takes over", "pause" in native.calls)
+        assertEquals(listOf<Pair<String, String?>>("play" to "desk"), w.core.sent("play"))
+        assertEquals("Low Sun", w.playback.now.value?.song?.title)
+
+        w.playback.next()
+        assertEquals("desk", w.core.sent("next").last().second)
+        assertFalse("native is not asked while Desk plays", "next" in native.calls)
+
+        w.playback.moveTo(null)
+        runCurrent()
+        assertNull(w.playback.connectTarget.value)
+        assertTrue(w.core.sent("pause").any { it.second == "desk" })
+        assertTrue("the native engine resumes where it paused", "toggle" in native.calls)
+        assertTrue("the engine setting stays In Mystify", mode.value)
+        val connectNext = w.core.sent("next").size
+        w.playback.next()
+        assertEquals("native controls come back", connectNext, w.core.sent("next").size)
+        assertEquals("next", native.calls.last())
+
+        w.playback.play("spotify:album:b", "spotify:track:a", "", false)
+        assertEquals("play", native.calls.last())
+    }
+
+    @Test
     fun nativeWatchFollowsVisibilityAndSwitchingStopsIt() = runTest {
         val native = FakeNativePlayer()
         val mode = MutableStateFlow(true)

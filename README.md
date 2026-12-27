@@ -157,7 +157,7 @@ Press **Ctrl+H** to browse your **Timeline** or open **Listening stats** — vie
 The Android app brings the Liquid Glass look to your phone. On this branch it plays Spotify songs with Mystify's experimental native engine, and can fall back to controlling the Spotify app in the background.
 
 - **Your music:** Home, search, your library with folders, playlists, albums, and artists. Like songs, add them to playlists, and queue them.
-- **The player:** synced lyrics, the queue, shuffle, repeat, and a device picker with volume.
+- **The player:** synced lyrics, the queue, shuffle, repeat, and a device picker with volume. Even with the native engine selected, the device picker lists Spotify Connect devices and hands the current track over to them.
 - **Your own files:** music on the phone plays in Mystify itself, without Spotify.
 
 **What you need**

@@ -44,6 +44,8 @@ cd android && ./gradlew :app:testDebugUnitTest -Pmystify.abis=x86_64
 
 On this branch the default playback engine uses Mystify's own Rust player (`mystify-player` and `mystify-audio`). Spotify can rate-limit `/playplay/v1/key` for device-flow logins. When that happens, switch **Playback engine** to **Spotify app** in Settings; that mode controls the installed Spotify app over Spotify Connect.
 
+While **In Mystify** is selected, **Play on** still lists Spotify Connect devices. Choosing one pauses the native player, hands the current context and track to that device, and leaves the engine setting unchanged. Choosing **This phone** pauses the Connect device and returns to the paused native player.
+
 ## Fix or improve a translation
 
 1. Open the file of your language in [`crates/mystify/src/i18n`](../crates/mystify/src/i18n), such as
