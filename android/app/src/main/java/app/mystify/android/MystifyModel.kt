@@ -114,16 +114,24 @@ class MystifyModel(private val services: Services) : ViewModel() {
         viewModelScope.launch {
             playback.connect.map { it.status }.distinctUntilChanged().collect { if (it == "signed_out") signedOut() }
         }
+        viewModelScope.launch {
+            playback.nativeProblems.collect { label -> if (label == "signed_out") signedOut() else problem = label }
+        }
     }
 
     fun visible(on: Boolean) {
         onScreen = on
-        if (account != Account.SignedIn) return
+        if (account != Account.SignedIn) {
+            playback.setScreenVisible(false)
+            return
+        }
+        playback.setScreenVisible(on)
         if (on) services.watch.start() else services.watch.stop()
     }
 
     private fun enter() {
         account = Account.SignedIn
+        playback.setScreenVisible(onScreen)
         if (onScreen) services.watch.start()
         attempt(quiet = true) { profile = core.get("profile") }
     }
@@ -163,6 +171,7 @@ class MystifyModel(private val services: Services) : ViewModel() {
 
     fun signOut() {
         viewModelScope.launch {
+            playback.stopNative()
             try {
                 core.run("logout")
             } catch (_: Problem) {
@@ -173,6 +182,8 @@ class MystifyModel(private val services: Services) : ViewModel() {
 
     private fun signedOut() {
         if (account != Account.SignedIn) return
+        playback.onSignedOut()
+        viewModelScope.launch { playback.stopNative() }
         services.watch.forget()
         pages.clear()
         saved.clear()
@@ -335,6 +346,8 @@ class MystifyModel(private val services: Services) : ViewModel() {
     }
 
     fun control(work: suspend app.mystify.android.play.Playback.() -> Unit) = attempt { playback.work() }
+
+    fun setNativeMode(on: Boolean) = attempt { playback.setNativeMode(on) }
 
     fun isSaved(uri: String) = saved[uri] == true
 

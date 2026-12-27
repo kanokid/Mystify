@@ -13,6 +13,8 @@ import app.mystify.android.core.run
 import app.mystify.android.play.LocalSong
 import app.mystify.android.play.PhoneMemory
 import app.mystify.android.play.Playback
+import app.mystify.android.play.PlaybackSettings
+import app.mystify.android.play.RustNativePlayer
 import app.mystify.android.play.ServiceLocalPlayer
 import app.mystify.android.play.SpotifyPhone
 import app.mystify.android.play.SpotifyWaker
@@ -36,7 +38,12 @@ class MystifyApp : Application() {
         val core = NativeCore(this, scope)
         val watch = ConnectWatch(core, scope)
         val phone = SpotifyPhone(core, SpotifyWaker(this), watch.state, StoredPhone(this))
-        val playback = Playback(core, ServiceLocalPlayer(this), phone, watch.state, scope)
+        val settings = PlaybackSettings(this)
+        val native = RustNativePlayer(core, scope, this)
+        val playback = Playback(
+            core, ServiceLocalPlayer(this), phone, watch.state, scope,
+            native = native, nativeMode = settings.nativeMode, rememberNativeMode = settings::setNativeMode,
+        )
         services = Services(core, playback, watch) { findLocalSongs(this) }
     }
 }

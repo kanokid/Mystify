@@ -2,7 +2,10 @@ package app.mystify.android
 
 import app.mystify.android.core.*
 import app.mystify.android.play.*
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 
@@ -51,3 +54,33 @@ class FakeMemory(override val names: List<String> = listOf("Ana’s phone", "Pix
 
 val HERE = Device("here", "Pixel 9", "phone", "Pixel 9")
 val DESK = Device("desk", "Desk", "computer")
+
+class FakeNativePlayer : NativePlayer {
+    override val state = MutableStateFlow<NativeState?>(null)
+    private val _problems = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    override val problems: SharedFlow<String> = _problems.asSharedFlow()
+    val calls = mutableListOf<String>()
+    var watched: Boolean? = null
+    var playArgs: List<String?>? = null
+
+    override fun watch(on: Boolean) {
+        watched = on
+    }
+
+    override suspend fun play(context: String, track: String, uid: String, shuffle: Boolean?) {
+        calls += "play"
+        playArgs = listOf(context, track, uid, shuffle?.toString())
+    }
+
+    override suspend fun toggle() { calls += "toggle" }
+    override suspend fun pause() { calls += "pause" }
+    override suspend fun next() { calls += "next" }
+    override suspend fun previous() { calls += "previous" }
+    override suspend fun seek(ms: Long) { calls += "seek:$ms" }
+    override suspend fun skipTo(uri: String) { calls += "skip:$uri" }
+    override suspend fun setShuffle(on: Boolean) { calls += "shuffle:$on" }
+    override suspend fun setRepeat(mode: Repeat) { calls += "repeat:$mode" }
+    override suspend fun queue(uri: String, next: Boolean) { calls += "queue:$uri:$next" }
+    override suspend fun stop() { calls += "stop" }
+    fun emit(label: String) { _problems.tryEmit(label) }
+}

@@ -14,6 +14,9 @@ fun words(label: String) = when (label) {
     "not_in_app" -> "Mystify for Android cannot open this yet."
     "login_expired" -> "The code has expired. Start again to get a new one."
     "login_denied" -> "The sign-in was declined."
+    "native_license" -> "Spotify refused the audio license for this login. Switch Playback engine to Spotify app in Settings, or try again later."
+    "native_restricted" -> "Mystify can’t play this song with its own engine. Switch Playback engine to Spotify app in Settings."
+    "native_failed" -> "Native playback failed. Switch Playback engine to Spotify app in Settings."
     else -> "That didn’t work. Try again."
 }
 

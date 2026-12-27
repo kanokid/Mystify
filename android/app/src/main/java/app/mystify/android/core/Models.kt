@@ -190,3 +190,11 @@ data class ConnectState(
     val devices: List<Device> = emptyList(),
     val player: RemotePlayer? = null,
 )
+
+/** The native Rust player's snapshot. [error] is a safe label, never raw Spotify text. */
+@Serializable
+data class NativeState(
+    val player: RemotePlayer? = null,
+    val error: String? = null,
+    val errorSerial: Long = 0,
+)

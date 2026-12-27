@@ -154,7 +154,7 @@ Press **Ctrl+H** to browse your **Timeline** or open **Listening stats** — vie
   <img src="docs/images/android.webp" alt="Home, a playlist, the player and lyrics in the Android app">
 </p>
 
-The Android app brings the Liquid Glass look to your phone. You browse and control everything in Mystify, and the Spotify app plays the songs in the background.
+The Android app brings the Liquid Glass look to your phone. On this branch it plays Spotify songs with Mystify's experimental native engine, and can fall back to controlling the Spotify app in the background.
 
 - **Your music:** Home, search, your library with folders, playlists, albums, and artists. Like songs, add them to playlists, and queue them.
 - **The player:** synced lyrics, the queue, shuffle, repeat, and a device picker with volume.
@@ -163,12 +163,13 @@ The Android app brings the Liquid Glass look to your phone. You browse and contr
 **What you need**
 
 - Android 8 or later. The full glass effect needs Android 13; Android 12 shows blur only, and older versions show plain panels.
-- The Spotify app, installed and signed in once. Choosing a specific song needs Spotify Premium.
+- The Spotify app, installed and signed in once, for Spotify app playback mode. Choosing a specific song needs Spotify Premium.
 
 **Good to know**
 
 - The app is new and has not been tried with many phones. Some phones stop apps from starting in the background. Mystify then asks you to open Spotify once.
-- Spotify shows its own playback notification.
+- Native playback shows Mystify's own media notification and lock-screen controls. Spotify app mode shows Spotify's own notification.
+- Spotify may refuse the audio license for a device-flow login (HTTP 429). Mystify then shows a message; switch **Playback engine** to **Spotify app** in Settings.
 - Podcasts, song downloads, themes, and extensions are only in the Windows app.
 
 Download the [latest Android APK](https://github.com/kanokid/Mystify/releases), or [build the Android app](docs/app.md#build-the-android-app) yourself.

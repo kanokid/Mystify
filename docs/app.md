@@ -42,7 +42,7 @@ cargo test --locked -p mystify-mobile
 cd android && ./gradlew :app:testDebugUnitTest -Pmystify.abis=x86_64
 ```
 
-The app does not contain the part that decodes songs from Spotify. Spotify's own app plays them.
+On this branch the default playback engine uses Mystify's own Rust player (`mystify-player` and `mystify-audio`). Spotify can rate-limit `/playplay/v1/key` for device-flow logins. When that happens, switch **Playback engine** to **Spotify app** in Settings; that mode controls the installed Spotify app over Spotify Connect.
 
 ## Fix or improve a translation
 

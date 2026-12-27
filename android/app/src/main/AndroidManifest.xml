@@ -35,6 +35,10 @@
             </intent-filter>
         </activity>
         <service
+            android:name=".play.NativePlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <service
             android:name=".play.LocalPlayerService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">

@@ -18,6 +18,7 @@ import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -83,9 +84,10 @@ class ScreensTest {
         core.on = { op, _ -> if (op == "play") core.state.update { it.copy(revision = it.revision + 1, player = it.player!!.copy(playing = true)) } }
     }
 
-    private fun show(): MystifyModel {
+    private fun show(native: FakeNativePlayer? = null, nativeMode: Boolean = false): MystifyModel {
         val watch = ConnectWatch(core, scope)
-        val playback = Playback(core, FakeLocal(), SpotifyPhone(core, FakeWaker(), watch.state, FakeMemory()), watch.state, scope)
+        val mode = MutableStateFlow(nativeMode)
+        val playback = Playback(core, FakeLocal(), SpotifyPhone(core, FakeWaker(), watch.state, FakeMemory()), watch.state, scope, native, mode) { mode.value = it }
         val model = MystifyModel(Services(core, playback, watch) { emptyList() })
         model.visible(true)
         rule.setContent { MystifyUi(model, { true }, {}) }
@@ -175,5 +177,37 @@ class ScreensTest {
         core.answers["library"] = { throw Problem("signed_out") }
         rule.onNodeWithText("Library").performClick()
         rule.onNodeWithText("Sign in with Spotify").assertIsDisplayed()
+    }
+
+    @Test
+    fun nativePlaybackAndPlaybackEngineSettings() {
+        fill()
+        val started = System.currentTimeMillis()
+        val native = FakeNativePlayer().apply {
+            state.value = NativeState(
+                RemotePlayer(
+                    contextUri = "spotify:playlist:c0", contextTitle = "Mornings",
+                    song = RemoteSong("spotify:track:0", "u0", songs[0].first, songs[0].second, covers[0]),
+                    albumUri = "spotify:album:b", artistUri = "spotify:artist:a",
+                    next = (1..5).map { RemoteSong("spotify:track:$it", "u$it", songs[it].first, songs[it].second, covers[it]) },
+                    playing = false, positionMs = 62_000, asOfMs = started, durationMs = 214_000, shuffle = true,
+                ),
+            )
+        }
+        val model = show(native = native, nativeMode = true)
+        rule.waitUntil(5_000) { model.playback.now.value != null }
+        shot("15-native-home")
+        rule.onNode(hasClickAction() and hasAnyDescendant(hasContentDescription("Next"))).performClick()
+        pass(400)
+        rule.onNodeWithText("Mystify on this phone").assertIsDisplayed()
+        shot("16-native-player")
+        rule.onNodeWithContentDescription("Close the player").performClick()
+        pass(400)
+        rule.onNodeWithContentDescription("Account and settings").performClick()
+        pass(500)
+        rule.onNodeWithText("Playback engine").assertIsDisplayed()
+        rule.onNodeWithText("In Mystify").assertIsDisplayed()
+        rule.onNodeWithText("Spotify app").assertIsDisplayed()
+        shot("17-playback-engine")
     }
 }

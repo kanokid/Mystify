@@ -3,6 +3,7 @@ package app.mystify.android
 import app.mystify.android.core.*
 import app.mystify.android.play.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -13,12 +14,18 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlaybackTest {
-    private class World(test: TestScope, devices: List<Device>, val memory: FakeMemory = FakeMemory()) {
+    private class World(
+        test: TestScope,
+        devices: List<Device>,
+        val memory: FakeMemory = FakeMemory(),
+        val native: FakeNativePlayer? = null,
+        val nativeMode: MutableStateFlow<Boolean> = MutableStateFlow(false),
+    ) {
         val core = FakeCore().apply { state.value = ConnectState(1, true, "ready", devices = devices) }
         val waker = FakeWaker()
         val local = FakeLocal()
         val phone = SpotifyPhone(core, waker, core.state, memory)
-        val playback = Playback(core, local, phone, core.state, test.backgroundScope)
+        val playback = Playback(core, local, phone, core.state, test.backgroundScope, native, nativeMode) { nativeMode.value = it }
 
         fun starts(id: String, song: String = "spotify:track:a") = core.state.update {
             it.copy(revision = it.revision + 1, activeId = id, devices = it.devices.map { d -> d.copy(active = d.id == id) }, player = RemotePlayer(song = RemoteSong(song, title = "Low Sun"), playing = true, durationMs = 200_000))
@@ -176,6 +183,67 @@ class PlaybackTest {
         assertEquals("Harbour", w.playback.now.value!!.song.title)
         assertEquals("Ode", w.playback.now.value!!.next[0].artist)
         assertEquals(1, w.core.sent("tracks").size)
+    }
+
+    @Test
+    fun nativeModeRoutesPlaybackToMystify() = runTest {
+        val native = FakeNativePlayer()
+        val w = World(this, listOf(HERE), native = native, nativeMode = MutableStateFlow(true))
+        w.playback.setScreenVisible(true)
+        assertEquals(true, native.watched)
+
+        w.playback.play("spotify:album:b", "spotify:track:a", "", false)
+        assertEquals(listOf("play"), native.calls)
+        assertEquals(listOf("spotify:album:b", "spotify:track:a", "", "false"), native.playArgs)
+        assertTrue("Connect must not be asked to play", w.core.sent("play").isEmpty())
+
+        native.state.value = NativeState(
+            RemotePlayer(
+                contextUri = "spotify:album:b", contextTitle = "Tides",
+                song = RemoteSong("spotify:track:a", "", "Low Sun", "Nova Vale", "", false),
+                playing = true, positionMs = 1_000, asOfMs = 5_000, durationMs = 200_000,
+            ),
+        )
+        runCurrent()
+        val now = w.playback.now.value
+        assertNotNull(now)
+        assertEquals("Low Sun", now!!.song.title)
+        assertEquals("Tides", now.contextTitle)
+        assertFalse(now.local)
+
+        w.playback.toggle()
+        w.playback.next()
+        w.playback.seek(2_000)
+        w.playback.toggleShuffle()
+        w.playback.cycleRepeat()
+        assertEquals(listOf("play", "toggle", "next", "seek:2000", "shuffle:true", "repeat:CONTEXT"), native.calls)
+    }
+
+    @Test
+    fun nativeWatchFollowsVisibilityAndSwitchingStopsIt() = runTest {
+        val native = FakeNativePlayer()
+        val mode = MutableStateFlow(true)
+        val w = World(this, listOf(HERE), native = native, nativeMode = mode)
+        w.playback.setScreenVisible(true)
+        assertEquals(true, native.watched)
+        w.playback.setScreenVisible(false)
+        assertEquals(false, native.watched)
+        w.playback.setScreenVisible(true)
+        w.playback.setNativeMode(false)
+        assertEquals(false, native.watched)
+        assertEquals(listOf("stop"), native.calls)
+        assertFalse(mode.value)
+    }
+
+    @Test
+    fun nativeErrorsSurfaceLabelsAndLocalFilesPauseNative() = runTest {
+        val native = FakeNativePlayer()
+        val w = World(this, listOf(HERE), native = native, nativeMode = MutableStateFlow(true))
+        val file = LocalSong("content://media/1", "Demo", "", "", 60_000, "")
+        w.playback.playLocal(listOf(file), 0)
+        runCurrent()
+        assertTrue("pause" in native.calls)
+        assertTrue(w.playback.now.value!!.local)
     }
 
     @Test

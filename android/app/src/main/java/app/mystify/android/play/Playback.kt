@@ -3,6 +3,7 @@ package app.mystify.android.play
 import app.mystify.android.core.ConnectState
 import app.mystify.android.core.Core
 import app.mystify.android.core.Device
+import app.mystify.android.core.NativeState
 import app.mystify.android.core.Problem
 import app.mystify.android.core.RemoteSong
 import app.mystify.android.core.Track
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -38,13 +40,16 @@ interface LocalPlayer {
     fun setRepeat(mode: Repeat)
 }
 
-/** One player for the interface over Spotify Connect and the files of this phone. */
+/** One player for the interface over Mystify's native player, Spotify Connect and the files of this phone. */
 class Playback(
     private val core: Core,
     private val local: LocalPlayer,
     private val phone: SpotifyPhone,
     val connect: StateFlow<ConnectState>,
     private val scope: CoroutineScope,
+    private val native: NativePlayer? = null,
+    val nativeMode: StateFlow<Boolean> = MutableStateFlow(false),
+    private val rememberNativeMode: (Boolean) -> Unit = {},
 ) {
     /** Connect often sends only the address of a song. The rest is looked up here. */
     private val known = MutableStateFlow<Map<String, Track>>(emptyMap())
@@ -52,11 +57,19 @@ class Playback(
     private val lastLocal = MutableStateFlow(false)
     private var picked: String? = null
     private var letGo: Job? = null
+    private val nativeState: StateFlow<NativeState?> = native?.state ?: MutableStateFlow<NativeState?>(null)
+    private var onScreen = false
+    private val nativeActive get() = native != null && nativeMode.value
 
     /** True from a tap on a song until Spotify plays it. Waking Spotify takes a few seconds. */
     val starting = MutableStateFlow(false)
 
-    private val remote: Flow<Now?> = combine(connect, known) { state, known -> remoteNow(state, known) }
+    /** Safe labels for errors from Mystify's native player, never raw Spotify text. */
+    val nativeProblems: Flow<String> get() = native?.problems ?: emptyFlow()
+
+    private val remote: Flow<Now?> = combine(connect, nativeState, known, nativeMode) { state, nstate, tracks, useNative ->
+        if (useNative && native != null) nativeRemote(nstate, tracks) else remoteNow(state, tracks)
+    }
 
     val now: StateFlow<Now?> = combine(local.now, remote, lastLocal) { l, r, lastLocal ->
         when {
@@ -72,6 +85,36 @@ class Playback(
             connect.map { s -> s.player?.let { p -> (listOf(p.song) + p.next.take(20)).filter { it.title.isEmpty() }.map { it.uri } }.orEmpty() }
                 .distinctUntilChanged().filter { it.isNotEmpty() }.collect(::lookUp)
         }
+        scope.launch { nativeMode.collect { updateNativeWatch() } }
+    }
+
+    /** The interface only polls the native player while it is on screen. */
+    fun setScreenVisible(on: Boolean) {
+        onScreen = on
+        updateNativeWatch()
+    }
+
+    private fun updateNativeWatch() {
+        native?.watch(onScreen && nativeMode.value)
+    }
+
+    suspend fun setNativeMode(on: Boolean) {
+        if (native == null || on == nativeMode.value) return
+        if (on) {
+            if (connect.value.player?.playing == true) quietly { core.run("pause") }
+        } else {
+            quietly { native.stop() }
+        }
+        rememberNativeMode(on)
+        updateNativeWatch()
+    }
+
+    suspend fun stopNative() {
+        quietly { native?.stop() }
+    }
+
+    fun onSignedOut() {
+        setScreenVisible(false)
     }
 
     private suspend fun lookUp(uris: List<String>) {
@@ -86,13 +129,20 @@ class Playback(
     }
 
     suspend fun play(context: String = "", track: String = "", uid: String = "", shuffle: Boolean? = null) = begin {
-        val args = arrayOf("context" to context, "track" to track, "uid" to uid, "shuffle" to shuffle)
-        onTarget { target -> core.run("play", "target" to target, *args) }
+        if (nativeActive) {
+            lastLocal.value = false
+            local.setPaused(true)
+            native!!.play(context, track, uid, shuffle)
+        } else {
+            val args = arrayOf("context" to context, "track" to track, "uid" to uid, "shuffle" to shuffle)
+            onTarget { target -> core.run("play", "target" to target, *args) }
+        }
     }
 
     fun playLocal(songs: List<LocalSong>, index: Int, shuffle: Boolean = false) {
         lastLocal.value = true
-        if (connect.value.player?.playing == true) scope.launch { quietly { core.run("pause") } }
+        if (nativeActive) scope.launch { quietly { native?.pause() } }
+        else if (connect.value.player?.playing == true) scope.launch { quietly { core.run("pause") } }
         local.play(songs, index, shuffle)
     }
 
@@ -100,59 +150,90 @@ class Playback(
         val n = now.value ?: return
         when {
             n.local -> {
-                if (!n.playing && connect.value.player?.playing == true) quietly { core.run("pause") }
+                if (!n.playing) pauseOther()
                 local.setPaused(n.playing)
             }
+            nativeActive -> native!!.toggle()
             n.playing -> core.run("pause")
             else -> begin { onTarget { target -> core.run("transfer", "target" to target, "on" to true) } }
         }
     }
 
-    suspend fun next() = either({ local.next() }) { core.run("next") }
+    private suspend fun pauseOther() {
+        if (nativeActive) quietly { native?.pause() }
+        if (connect.value.player?.playing == true) quietly { core.run("pause") }
+    }
+
+    suspend fun next() = when {
+        now.value?.local == true -> local.next()
+        nativeActive -> native!!.next()
+        else -> core.run("next")
+    }
 
     /** Starts the song over, unless it has just begun. */
     suspend fun previous() {
         val n = now.value ?: return
         if (n.positionAt(System.currentTimeMillis()) > 3_000 || !n.canSkipPrev) seek(0)
-        else either({ local.previous() }) { core.run("previous") }
+        else if (n.local) local.previous()
+        else if (nativeActive) native!!.previous()
+        else core.run("previous")
     }
 
-    suspend fun seek(ms: Long) = either({ local.seek(ms) }) { core.run("seek", "ms" to ms) }
+    suspend fun seek(ms: Long) = when {
+        now.value?.local == true -> local.seek(ms)
+        nativeActive -> native!!.seek(ms)
+        else -> core.run("seek", "ms" to ms)
+    }
 
-    suspend fun skipTo(song: Song) =
-        either({ local.skipTo(song.uri) }) { core.run("skip_to", "uri" to song.uri, "uid" to song.uid) }
+    suspend fun skipTo(song: Song) = when {
+        now.value?.local == true -> local.skipTo(song.uri)
+        nativeActive -> native!!.skipTo(song.uri)
+        else -> core.run("skip_to", "uri" to song.uri, "uid" to song.uid)
+    }
 
     suspend fun toggleShuffle() {
-        val on = !(now.value ?: return).shuffle
-        either({ local.setShuffle(on) }) { core.run("shuffle", "on" to on) }
+        val n = now.value ?: return
+        val on = !n.shuffle
+        when {
+            n.local -> local.setShuffle(on)
+            nativeActive -> native!!.setShuffle(on)
+            else -> core.run("shuffle", "on" to on)
+        }
     }
 
     suspend fun cycleRepeat() {
-        val mode = Repeat.entries[((now.value ?: return).repeat.ordinal + 1) % 3]
-        either({ local.setRepeat(mode) }) {
-            core.run("repeat", "mode" to mode.name.lowercase())
+        val n = now.value ?: return
+        val mode = Repeat.entries[(n.repeat.ordinal + 1) % 3]
+        when {
+            n.local -> local.setRepeat(mode)
+            nativeActive -> native!!.setRepeat(mode)
+            else -> core.run("repeat", "mode" to mode.name.lowercase())
         }
     }
 
     /** Adds to the queue of the playing device. With nothing playing, the song just starts. */
     suspend fun queue(uri: String, next: Boolean) {
-        if (connect.value.activeId.isEmpty()) play(track = uri) else core.run("queue", "uri" to uri, "next" to next)
+        if (nativeActive) {
+            if (nativeState.value?.player == null) play(track = uri) else native!!.queue(uri, next)
+        } else if (connect.value.activeId.isEmpty()) play(track = uri) else core.run("queue", "uri" to uri, "next" to next)
     }
 
     /** Moves playback to [device], or to this phone when it is null. */
     suspend fun moveTo(device: Device?) {
+        if (nativeActive) return
         val id = (device ?: begin { try { phone.ready() } finally { letGoLater() } }).id
         picked = id
         if (connect.value.player != null) core.run("transfer", "target" to id)
     }
 
-    suspend fun volume(device: Device, volume: Float) = core.run("volume", "target" to device.id, "volume" to volume)
+    suspend fun volume(device: Device, volume: Float) {
+        if (nativeActive) return
+        core.run("volume", "target" to device.id, "volume" to volume)
+    }
 
     fun isThisPhone(device: Device) = phone.find()?.id == device.id
 
     fun thisPhoneIs(device: Device) = phone.remember(device)
-
-    private suspend inline fun either(local: () -> Unit, spotify: () -> Unit) = if (now.value?.local == true) local() else spotify()
 
     private suspend fun <T> begin(work: suspend () -> T): T {
         starting.value = true
@@ -219,6 +300,11 @@ class Playback(
         const val START_MS = 6_000L
         const val RELEASE_MS = 30_000L
     }
+}
+
+private fun nativeRemote(state: NativeState?, known: Map<String, Track>): Now? {
+    val player = state?.player ?: return null
+    return remoteNow(ConnectState(connected = true, status = "ready", activeId = "native", player = player), known)
 }
 
 private fun remoteNow(state: ConnectState, known: Map<String, Track>): Now? {

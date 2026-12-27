@@ -20,7 +20,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 
 /** The functions of `crates/mystify-mobile/src/lib.rs`. */
 internal object Native {
-    external fun init(folder: String, key: ByteArray, language: String, zone: String)
+    external fun init(folder: String, key: ByteArray, language: String, zone: String, context: Context)
     external fun call(op: String, args: String): String
     external fun awaitState(revision: Long, patienceMs: Long): String
 }
@@ -75,7 +75,7 @@ class NativeCore(context: Context, scope: CoroutineScope) : Core {
         scope.launch(Dispatchers.IO) {
             try {
                 System.loadLibrary("mystify_mobile")
-                Native.init(context.filesDir.path, KeyVault(context).key(), Locale.getDefault().toLanguageTag(), TimeZone.getDefault().id)
+                Native.init(context.filesDir.path, KeyVault(context).key(), Locale.getDefault().toLanguageTag(), TimeZone.getDefault().id, context.applicationContext)
                 ready.complete(Unit)
             } catch (e: Throwable) {
                 ready.completeExceptionally(Problem("failed"))

@@ -27,6 +27,7 @@ import app.mystify.android.*
 import app.mystify.android.core.*
 import app.mystify.android.play.*
 import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,18 +86,26 @@ fun PlaylistPicker(model: MystifyModel, song: MenuSong, close: () -> Unit) = Dra
 @Composable
 fun DevicesSheet(model: MystifyModel, connect: ConnectState, close: () -> Unit) = Drawer(close) {
     SheetTitle("Play on")
-    val phone = connect.devices.find { model.playback.isThisPhone(it) }
-    val nothingElse = connect.devices.none { it.active }
-    DeviceLine("This phone", Icons.Rounded.PhoneAndroid, phone?.active == true || nothingElse, if (phone == null) "Starts Spotify in the background" else "") { model.control { moveTo(phone) }; close() }
-    connect.devices.filter { it.id != phone?.id }.forEach { d ->
-        DeviceLine(d.name, deviceIcon(d.kind), d.active) { model.control { moveTo(d) }; close() }
-    }
-    val active = connect.devices.find { it.active }
-    active?.volume?.let { volume ->
-        var level by remember(active.id, volume) { mutableFloatStateOf(volume) }
-        Row(Modifier.padding(24.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = Muted)
-            Slider(level, { level = it }, Modifier.padding(start = 14.dp).semantics { contentDescription = "Volume" }, onValueChangeFinished = { model.control { volume(active, level) } })
+    val native by model.playback.nativeMode.collectAsStateWithLifecycle()
+    if (native) {
+        Text(
+            "Mystify is playing on this phone with its own engine. Switch Playback engine to Spotify app in Settings to use Spotify Connect devices.",
+            Modifier.padding(24.dp, 4.dp, 24.dp, 12.dp), Muted, style = MaterialTheme.typography.bodyMedium,
+        )
+    } else {
+        val phone = connect.devices.find { model.playback.isThisPhone(it) }
+        val nothingElse = connect.devices.none { it.active }
+        DeviceLine("This phone", Icons.Rounded.PhoneAndroid, phone?.active == true || nothingElse, if (phone == null) "Starts Spotify in the background" else "") { model.control { moveTo(phone) }; close() }
+        connect.devices.filter { it.id != phone?.id }.forEach { d ->
+            DeviceLine(d.name, deviceIcon(d.kind), d.active) { model.control { moveTo(d) }; close() }
+        }
+        val active = connect.devices.find { it.active }
+        active?.volume?.let { volume ->
+            var level by remember(active.id, volume) { mutableFloatStateOf(volume) }
+            Row(Modifier.padding(24.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = Muted)
+                Slider(level, { level = it }, Modifier.padding(start = 14.dp).semantics { contentDescription = "Volume" }, onValueChangeFinished = { model.control { volume(active, level) } })
+            }
         }
     }
 }
@@ -116,9 +125,23 @@ fun SettingsSheet(model: MystifyModel, close: () -> Unit) = Drawer(close) {
         }
     }
     Text(
-        "Songs play through the Spotify app in the background. Mystify is not affiliated with Spotify.",
-        Modifier.padding(24.dp, 0.dp, 24.dp, 12.dp), Muted, style = MaterialTheme.typography.bodyMedium,
+        "Mystify is not affiliated with Spotify. Choose where Spotify songs play.",
+        Modifier.padding(24.dp, 0.dp, 24.dp, 4.dp), Muted, style = MaterialTheme.typography.bodyMedium,
     )
+    SheetTitle("Playback engine")
+    val native by model.playback.nativeMode.collectAsStateWithLifecycle()
+    Line(
+        if (native) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+        "In Mystify",
+        "Experimental engine. Spotify may refuse its audio license for this login.",
+        tint = if (native) Accent else White,
+    ) { model.setNativeMode(true); close() }
+    Line(
+        if (!native) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+        "Spotify app",
+        "Controls the installed Spotify app in the background.",
+        tint = if (!native) Accent else White,
+    ) { model.setNativeMode(false); close() }
     Line(Icons.AutoMirrored.Rounded.Logout, "Sign out") { close(); model.signOut() }
 }
 

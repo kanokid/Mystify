@@ -49,6 +49,10 @@ class ShapesTest {
         val state = check<ConnectState>("state")
         assertEquals("Low Sun", state.player!!.song.title)
         assertTrue(state.player!!.next[0].queued)
+        val native = check<NativeState>("native_state")
+        val nativePlayer = native.player!!
+        assertEquals("Low Sun", nativePlayer.song.title)
+        assertTrue(nativePlayer.next[0].queued)
     }
 
     @Test
