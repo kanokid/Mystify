@@ -1,13 +1,16 @@
 //! Every operation the interface can ask for: a name and JSON in, JSON out.
 
 use crate::connect::{Connect, Play};
+use crate::offline::{self, DownloadState};
 use crate::player::state_value;
+use mystify_core::downloads::{self, OfflineManifest};
 use mystify_core::{actions, auth::login_rejected, catalog, login, lyrics};
-use mystify_core::{ApiClient, AuthSession, Pathfinder, SpClient, SpotifyError};
+use mystify_core::{ApiClient, AudioCache, AuthSession, Pathfinder, SpClient, SpotifyError};
 use mystify_player::{Player, PlayerCommand, RepeatMode};
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 
 /// Labels that the interface has words for. The text of an error can contain addresses and tokens.
 #[derive(Debug, PartialEq)]
@@ -52,6 +55,7 @@ struct Account {
 pub struct App {
     account: RwLock<Option<Account>>,
     player: Mutex<Option<Player>>,
+    downloads: Arc<Mutex<DownloadState>>,
 }
 
 fn text<'a>(args: &'a Value, key: &str) -> &'a str {
@@ -70,23 +74,50 @@ fn playable_context(uri: String, me: Option<&str>) -> String {
     }
 }
 
+/// How long a downloaded playlist waits for Spotify before it starts from its
+/// saved snapshot. Keeps airplane mode from stalling playback on a dead network.
+const OFFLINE_PLAY_GRACE: Duration = Duration::from_secs(4);
+
 /// Tracks of the context the listener asked to play in Mystify's own player.
 async fn context_tracks(a: &Account, context: &str, me: Option<&str>) -> Result<(String, Vec<catalog::Track>), Problem> {
-    if context == catalog::COLLECTION_TRACKS_URI || context.ends_with(":collection") {
-        let page = catalog::load_liked_songs_for(&a.sp, &a.api, me).await?;
-        let title = if page.title.is_empty() { "Liked Songs".into() } else { page.title };
-        Ok((title, page.tracks))
-    } else if context.starts_with("spotify:playlist:") {
-        let page = catalog::load_playlist_for(&a.sp, &a.api, context, me).await?;
-        Ok((page.title, page.tracks))
-    } else if context.starts_with("spotify:album:") {
-        let page = catalog::load_album(&a.pf, context).await?;
-        Ok((page.title, page.tracks))
-    } else if context.starts_with("spotify:artist:") {
-        let page = catalog::load_artist(&a.pf, context).await?;
-        Ok((page.name, page.top_tracks))
+    let online = async {
+        if context == catalog::COLLECTION_TRACKS_URI || context.ends_with(":collection") {
+            let page = catalog::load_liked_songs_for(&a.sp, &a.api, me).await?;
+            let title = if page.title.is_empty() { "Liked Songs".into() } else { page.title };
+            Ok::<(String, Vec<catalog::Track>), SpotifyError>((title, page.tracks))
+        } else if context.starts_with("spotify:playlist:") {
+            let page = catalog::load_playlist_for(&a.sp, &a.api, context, me).await?;
+            Ok((page.title, page.tracks))
+        } else if context.starts_with("spotify:album:") {
+            let page = catalog::load_album(&a.pf, context).await?;
+            Ok((page.title, page.tracks))
+        } else if context.starts_with("spotify:artist:") {
+            let page = catalog::load_artist(&a.pf, context).await?;
+            Ok((page.name, page.top_tracks))
+        } else {
+            Err(SpotifyError::Status { status: 404, body: String::new() })
+        }
+    };
+    let can_be_offline = context == catalog::COLLECTION_TRACKS_URI || context.ends_with(":collection") || context.starts_with("spotify:playlist:");
+    let saved = if can_be_offline { offline::saved_context(context) } else { None };
+    if let Some(saved) = saved {
+        match tokio::time::timeout(OFFLINE_PLAY_GRACE, online).await {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(e)) if !offline::can_fall_back(&e) => Err(e.into()),
+            _ => Ok(saved),
+        }
     } else {
-        Err(Problem("not_found"))
+        online.await.map_err(Problem::from)
+    }
+}
+
+async fn load_track_or_offline(a: &Account, uri: &str) -> Result<catalog::Track, Problem> {
+    match catalog::load_track(&a.pf, uri).await {
+        Ok(track) => Ok(track),
+        Err(e) => match offline::saved_track(uri) {
+            Some(track) if offline::can_fall_back(&e) => Ok(track),
+            _ => Err(e.into()),
+        },
     }
 }
 
@@ -157,7 +188,7 @@ impl App {
             return Err(Problem("unavailable"));
         }
         // A single song, or one that is no longer in the loaded list.
-        let track = catalog::load_track(&a.pf, track_uri).await?;
+        let track = load_track_or_offline(a, track_uri).await?;
         if let Some(on) = shuffle {
             player.set_shuffle(on);
         }
@@ -170,7 +201,7 @@ impl App {
         if !uri.starts_with("spotify:track:") {
             return Err(Problem("unavailable"));
         }
-        let track = catalog::load_track(&a.pf, uri).await?;
+        let track = load_track_or_offline(a, uri).await?;
         let player = self.ensure_player(a);
         if args["next"].as_bool().unwrap_or(false) {
             player.play_next(track);
@@ -192,13 +223,21 @@ impl App {
             return Ok(Value::Null);
         }
         if uri.starts_with("spotify:track:") {
-            let track = catalog::load_track(&a.pf, uri).await?;
+            let track = load_track_or_offline(a, uri).await?;
             player.play_track(track);
         }
         Ok(Value::Null)
     }
 
+    fn cancel_download(&self) {
+        self.downloads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cancel();
+    }
+
     fn enter(&self, session: AuthSession) {
+        self.cancel_download();
         self.stop_player();
         let api = ApiClient::from_session(&session);
         let id = mystify_core::user_data::stable_device_id();
@@ -255,6 +294,7 @@ impl App {
             }
             "login_poll" => return self.login_poll(args).await,
             "logout" => {
+                self.cancel_download();
                 self.stop_player();
                 if let Some(a) = self.account.write().unwrap_or_else(|e| e.into_inner()).take() {
                     a.connect.enable(false);
@@ -282,12 +322,50 @@ impl App {
         match op {
             "home" => json_of(catalog::load_home(&a.pf, text(args, "facet")).await?),
             "search" => json_of(catalog::load_search(&a.pf, text(args, "query")).await?),
-            "library" => json_of(catalog::load_library_folder(&a.pf, me, Some(uri).filter(|u| !u.is_empty())).await?),
-            "liked" => json_of(catalog::load_liked_songs_for(&a.sp, &a.api, me).await?),
-            "playlist" => json_of(catalog::load_playlist_for(&a.sp, &a.api, uri, me).await?),
+            "library" => {
+                let folder = Some(uri).filter(|u| !u.is_empty());
+                match catalog::load_library_folder(&a.pf, me, folder).await {
+                    Ok(library) => json_of(library),
+                    Err(e) if offline::can_fall_back(&e) && folder.is_none() => match offline::saved_library() {
+                        Some(library) => json_of(library),
+                        None => Err(e.into()),
+                    },
+                    Err(e) => Err(e.into()),
+                }
+            }
+            "liked" => match catalog::load_liked_songs_for(&a.sp, &a.api, me).await {
+                Ok(page) => json_of(page),
+                Err(e) if offline::can_fall_back(&e) => match offline::saved_playlist(catalog::COLLECTION_TRACKS_URI) {
+                    Some(page) => json_of(page),
+                    None => Err(e.into()),
+                },
+                Err(e) => Err(e.into()),
+            },
+            "playlist" => match catalog::load_playlist_for(&a.sp, &a.api, uri, me).await {
+                Ok(page) => json_of(page),
+                Err(e) if offline::can_fall_back(&e) => match offline::saved_playlist(uri) {
+                    Some(page) => json_of(page),
+                    None => Err(e.into()),
+                },
+                Err(e) => Err(e.into()),
+            },
             "album" => json_of(catalog::load_album(&a.pf, uri).await?),
             "artist" => json_of(catalog::load_artist(&a.pf, uri).await?),
-            "tracks" => json_of(catalog::load_tracks(&a.api, &list(args, "uris")).await),
+            "tracks" => {
+                let uris = list(args, "uris");
+                let mut tracks = catalog::load_tracks(&a.api, &uris).await;
+                if tracks.iter().any(|t| !t.playable && t.title == "Unavailable track") {
+                    let saved = offline::saved_tracks();
+                    for track in &mut tracks {
+                        if !track.playable && track.title == "Unavailable track" {
+                            if let Some(real) = saved.get(&track.uri) {
+                                *track = real.clone();
+                            }
+                        }
+                    }
+                }
+                json_of(tracks)
+            }
             "lyrics" => json_of(lyrics::load_lyrics(&a.api, uri).await?),
             "profile" => json_of(actions::load_profile(&a.api).await?),
             "saved" => json_of(actions::are_in_library(&a.api, &list(args, "uris")).await?.into_iter().collect::<std::collections::HashMap<_, _>>()),
@@ -334,6 +412,45 @@ impl App {
             }
             "player_stop" => {
                 self.stop_player();
+                Ok(Value::Null)
+            }
+            "downloads" => {
+                let view = self.downloads.lock().unwrap_or_else(|e| e.into_inner()).view();
+                json_of(view)
+            }
+            "download_start" => {
+                let uri = downloads::canonical_uri(uri);
+                let liked = uri == catalog::COLLECTION_TRACKS_URI || uri.ends_with(":collection");
+                if !liked && !uri.starts_with("spotify:playlist:") {
+                    return Err(Problem("unavailable"));
+                }
+                if OfflineManifest::load_default().get(&uri).is_some() {
+                    return Ok(Value::Null);
+                }
+                let cancel = self
+                    .downloads
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .begin(&uri, text(args, "title"))?;
+                let state = self.downloads.clone();
+                let (api, sp) = (a.api.clone(), a.sp.clone());
+                let viewer = me.map(str::to_owned);
+                tokio::spawn(offline::run_download(api, sp, uri, viewer, cancel, state));
+                Ok(Value::Null)
+            }
+            "download_cancel" => {
+                self.cancel_download();
+                Ok(Value::Null)
+            }
+            "download_remove" => {
+                if self.downloads.lock().unwrap_or_else(|e| e.into_inner()).is_busy() {
+                    return Err(Problem("download_busy"));
+                }
+                let cache = AudioCache::default_dir();
+                let mut manifest = OfflineManifest::load_default();
+                if manifest.remove_playlist_and_unpin(uri, &cache).is_some() {
+                    manifest.save_default().map_err(|_| Problem("download_storage"))?;
+                }
                 Ok(Value::Null)
             }
             _ => self.control(&a.connect, op, args, flag).await,
@@ -453,6 +570,7 @@ mod tests {
             "artist": ArtistPage { uri: "spotify:artist:a".into(), name: "Nova Vale".into(), monthly_listeners: 5, art: art.clone(), header_art: art.clone(), color: Some(1), top_tracks: vec![track], albums: vec![card.clone()], singles: vec![card], ..Default::default() },
             "lyrics": lyrics::Lyrics { sync_type: "LINE_SYNCED".into(), lines: vec![lyrics::LyricLine { start_ms: 1, end_ms: Some(2), words: "Ü la".into(), syllables: vec![lyrics::Syllable { start: 3, start_ms: 2, end_ms: Some(3) }], ..Default::default() }], provider_display_name: Some("Musixmatch".into()), ..Default::default() },
             "profile": {"uri": "spotify:user:ana", "username": "ana", "display_name": "Ana", "avatar": art},
+            "downloads": crate::offline::sample_view(),
             "state": state,
             "native_state": crate::player::state_value_at(Some(&playing), 10_000),
         });

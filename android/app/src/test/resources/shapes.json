@@ -232,6 +232,31 @@
     "uri": "spotify:artist:a",
     "verified": false
   },
+  "downloads": {
+    "active": {
+      "canceling": false,
+      "done": 1,
+      "title": "Mornings",
+      "total": 2,
+      "uri": "spotify:playlist:p"
+    },
+    "last": {
+      "error": null,
+      "ok": true,
+      "serial": 1,
+      "title": "Mornings",
+      "uri": "spotify:playlist:p"
+    },
+    "playlists": [
+      {
+        "owner": "You",
+        "title": "Mornings",
+        "total_ms": 200000,
+        "track_count": 1,
+        "uri": "spotify:playlist:p"
+      }
+    ]
+  },
   "home": {
     "chips": [
       {

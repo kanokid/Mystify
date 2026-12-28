@@ -46,6 +46,8 @@ On this branch the default playback engine uses Mystify's own Rust player (`myst
 
 While **In Mystify** is selected, **Play on** still lists Spotify Connect devices. Choosing one pauses the native player, hands the current context and track to that device, and leaves the engine setting unchanged. Choosing **This phone** pauses the Connect device and returns to the paused native player.
 
+Offline listening uses the same manifest (`downloads.json`) and pinned audio cache as the Windows app. Playlist and Liked Songs pages have a download button; the Rust side saves the playlist snapshot and pins each decrypted track under the app data folder. When Spotify cannot be reached, the library, playlist pages, and `player_play` fall back to that snapshot, and the native player reads the pinned files without the network. Download playback needs the **In Mystify** engine.
+
 ## Fix or improve a translation
 
 1. Open the file of your language in [`crates/mystify/src/i18n`](../crates/mystify/src/i18n), such as

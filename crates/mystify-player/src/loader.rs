@@ -325,6 +325,26 @@ mod tests {
         Loader::new(ApiClient::new("test"), AudioCache::new(dir, 1)).unwrap()
     }
 
+    #[test]
+    fn pinned_audio_is_found_without_a_connection() {
+        let dir = std::env::temp_dir().join(format!(
+            "mystify-loader-pinned-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = AudioCache::new(&dir, 1024);
+        cache
+            .put_pinned("spotify:track:a", 2, &vec![7u8; 128])
+            .unwrap();
+        let loader = Loader::new(ApiClient::new("test"), cache).unwrap();
+        let load = loader.open("spotify:track:a", true);
+        match load.wait(LONG) {
+            Some(Ok(Loaded::Cached(uri))) => assert_eq!(uri, "spotify:track:a"),
+            _ => panic!("pinned track should play from disk without the network"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn play(load: &Load) -> Arc<GrowingAudio> {
         let audio = GrowingAudio::in_memory();
         audio

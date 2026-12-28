@@ -16,6 +16,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.*
@@ -189,6 +190,7 @@ private fun LibraryPage(model: MystifyModel, folder: String, title: String, now:
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding()) {
         item { Text(title, Modifier.padding(16.dp, 8.dp).semantics { heading() }, style = MaterialTheme.typography.headlineMedium) }
         if (folder.isEmpty()) {
+            if (model.downloads?.active != null) item { DownloadBanner(model) }
             item { Pills(kinds, kind) { kind = it } }
             // Always here, so the files on the phone can be reached without a connection.
             if (kind.isEmpty()) item { LibraryRow("Music on this phone", "Your own files", null, false, false, now, Icons.Rounded.PhoneAndroid) { model.open(Route.Page(LOCAL)) } }
@@ -202,7 +204,7 @@ private fun LibraryPage(model: MystifyModel, folder: String, title: String, now:
                     val current = now?.contextUri == i.uri || (i.kind == "LikedSongs" && now?.contextUri?.endsWith(":collection") == true)
                     LibraryRow(
                         i.name, if (i.kind == "LikedSongs" && i.count != null) "${count(i.count)} songs" else i.subtitle, i.art.pick(120), i.kind == "Artist", current, now,
-                        if (i.kind == "Folder") Icons.Rounded.Folder else Icons.Rounded.MusicNote, i.pinned,
+                        if (i.kind == "Folder") Icons.Rounded.Folder else Icons.Rounded.MusicNote, i.pinned, model.isDownloaded(i.uri),
                     ) { if (i.kind == "Folder") model.open(Route.Folder(i.uri, i.name)) else if (i.kind == "LikedSongs") model.open(Route.Page(LIKED)) else model.openUri(i.uri, i.name) }
                 }
             }
@@ -219,7 +221,7 @@ private fun LibraryPage(model: MystifyModel, folder: String, title: String, now:
 }
 
 @Composable
-private fun LibraryRow(title: String, subtitle: String, image: String?, round: Boolean, current: Boolean, now: Now?, icon: ImageVector, pinned: Boolean = false, onClick: () -> Unit) = Row(
+private fun LibraryRow(title: String, subtitle: String, image: String?, round: Boolean, current: Boolean, now: Now?, icon: ImageVector, pinned: Boolean = false, downloaded: Boolean = false, onClick: () -> Unit) = Row(
     Modifier.fillMaxWidth().clickable(onClick = onClick, role = Role.Button).padding(16.dp, 7.dp), verticalAlignment = Alignment.CenterVertically,
 ) {
     Cover(image, Modifier.size(56.dp), if (round) CircleShape else RoundedCornerShape(9.dp), if (round) Icons.Rounded.Person else icon)
@@ -227,10 +229,38 @@ private fun LibraryRow(title: String, subtitle: String, image: String?, round: B
         Text(title, color = if (current) Accent else White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (pinned) Icon(Icons.Rounded.PushPin, "Pinned", Modifier.size(14.dp).padding(end = 2.dp), Accent)
+            if (downloaded) Icon(Icons.Rounded.DownloadDone, "Downloaded", Modifier.size(15.dp).padding(end = 2.dp), Accent)
             Text(subtitle, color = Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
     if (current) Bars(now?.playing == true)
+}
+
+@Composable
+private fun DownloadBanner(model: MystifyModel) {
+    val active = model.downloads?.active ?: return
+    val fraction = if (active.total > 0) (active.done.toFloat() / active.total).coerceIn(0f, 1f) else 0f
+    Column(
+        Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(White.copy(alpha = 0.09f)).padding(start = 14.dp, top = 10.dp, bottom = 12.dp, end = 4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (active.canceling) "Canceling download" else "Downloading ${active.title.ifEmpty { "playlist" }}",
+                    style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    if (active.total > 0) "${active.done} of ${active.total} songs" else "Starting…",
+                    color = Muted, style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            RoundButton(Icons.Rounded.Close, "Cancel download", { model.cancelDownload() }, tint = Muted)
+        }
+        Box(Modifier.padding(end = 10.dp).fillMaxWidth().height(4.dp).clip(CircleShape).background(White.copy(alpha = 0.14f))) {
+            if (fraction > 0f) Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(CircleShape).background(Accent))
+        }
+    }
 }
 
 /** The large cover, name and buttons at the top of a page. */
@@ -247,6 +277,8 @@ private fun PageHead(image: String?, kind: String, title: String, icon: ImageVec
 private fun CollectionView(model: MystifyModel, uri: String, now: Now?, menu: (MenuSong) -> Unit) = Refreshable(model) {
     Loaded(model.collection(uri), model::retry) { c ->
         val here = now?.contextUri == c.uri || (c.uri == LIKED && now?.contextUri?.endsWith(":collection") == true)
+        val offlineCapable = c.uri == LIKED || c.uri.startsWith("spotify:playlist:")
+        val active = model.downloads?.active?.takeIf { it.uri == c.uri }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding()) {
             item {
                 PageHead(c.image, c.kind, c.title, detail = {
@@ -254,11 +286,23 @@ private fun CollectionView(model: MystifyModel, uri: String, now: Now?, menu: (M
                         c.by, Modifier.then(if (c.byUri != null) Modifier.clickable { model.openUri(c.byUri) } else Modifier).padding(vertical = 3.dp), style = MaterialTheme.typography.titleSmall,
                     )
                     Text(c.detail, color = Muted, style = MaterialTheme.typography.bodySmall)
+                    if (offlineCapable) when {
+                        active != null -> Text(
+                            when {
+                                active.canceling -> "Canceling download…"
+                                active.total > 0 -> "Downloading ${active.done} of ${active.total}"
+                                else -> "Preparing download…"
+                            },
+                            color = Accent, style = MaterialTheme.typography.bodySmall,
+                        )
+                        model.isDownloaded(c.uri) -> Text("Available offline", color = Accent, style = MaterialTheme.typography.bodySmall)
+                    }
                 }) {
                     PlayButton(here && now?.playing == true, false, 56.dp) { if (here) model.control { toggle() } else model.play(c.uri, shuffle = false) }
                     Spacer(Modifier.width(8.dp))
                     RoundButton(Icons.Rounded.Shuffle, "Shuffle play", { model.play(c.uri, shuffle = true) }, tint = if (here && now?.shuffle == true) Accent else White)
                     if (c.uri != LIKED) Like(model, c.uri)
+                    if (offlineCapable) DownloadButton(model, c.uri, c.title)
                 }
             }
             if (c.tracks.isEmpty()) item { Text("No songs here yet", Modifier.padding(16.dp), Muted) }
@@ -267,6 +311,43 @@ private fun CollectionView(model: MystifyModel, uri: String, now: Now?, menu: (M
             }
         }
     }
+}
+
+@Composable
+private fun DownloadButton(model: MystifyModel, uri: String, title: String) {
+    val active = model.downloads?.active?.takeIf { it.uri == uri }
+    val downloaded = model.isDownloaded(uri)
+    var confirm by remember { mutableStateOf(false) }
+    when {
+        active != null -> Box(
+            Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = { model.cancelDownload() })
+                .semantics { contentDescription = "Cancel download" },
+            Alignment.Center,
+        ) {
+            Canvas(Modifier.size(26.dp)) {
+                val stroke = 2.5.dp.toPx()
+                drawArc(White.copy(alpha = 0.2f), 0f, 360f, false, style = Stroke(stroke))
+                val fraction = if (active.total > 0) (active.done.toFloat() / active.total).coerceIn(0f, 1f) else 0f
+                if (fraction > 0f) drawArc(Accent, -90f, 360f * fraction, false, style = Stroke(stroke, cap = StrokeCap.Round))
+            }
+            Icon(Icons.Rounded.Close, null, Modifier.size(12.dp), White)
+        }
+        downloaded -> RoundButton(Icons.Rounded.DownloadDone, "Downloaded. Remove download", { confirm = true }, tint = Accent)
+        else -> RoundButton(Icons.Rounded.Download, "Download for offline", { model.startDownload(uri, title) })
+    }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        confirmButton = { TextButton({ confirm = false; model.removeDownload(uri) }) { Text("Remove") } },
+        dismissButton = { TextButton({ confirm = false }) { Text("Keep") } },
+        title = { Text("Remove download?", style = MaterialTheme.typography.headlineSmall) },
+        text = {
+            Text(
+                "This deletes the downloaded songs for ${title.ifEmpty { "this playlist" }} from this phone.",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        },
+        containerColor = Sheet,
+    )
 }
 
 @Composable

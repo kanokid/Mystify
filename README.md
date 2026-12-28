@@ -158,6 +158,7 @@ The Android app brings the Liquid Glass look to your phone. On this branch it pl
 
 - **Your music:** Home, search, your library with folders, playlists, albums, and artists. Like songs, add them to playlists, and queue them.
 - **The player:** synced lyrics, the queue, shuffle, repeat, and a device picker with volume. Even with the native engine selected, the device picker lists Spotify Connect devices and hands the current track over to them.
+- **Offline playlists:** download playlists and Liked Songs to the phone from their page, then listen without a connection using the **In Mystify** playback engine. Downloaded playlists show in the library with a download badge, and a download in progress can be followed or canceled from the library.
 - **Your own files:** music on the phone plays in Mystify itself, without Spotify.
 
 **What you need**
@@ -170,7 +171,8 @@ The Android app brings the Liquid Glass look to your phone. On this branch it pl
 - The app is new and has not been tried with many phones. Some phones stop apps from starting in the background. Mystify then asks you to open Spotify once.
 - Native playback shows Mystify's own media notification and lock-screen controls. Spotify app mode shows Spotify's own notification.
 - Spotify may refuse the audio license for a device-flow login (HTTP 429). Mystify then shows a message; switch **Playback engine** to **Spotify app** in Settings.
-- Podcasts, song downloads, themes, and extensions are only in the Windows app.
+- Offline downloads on Android play with **In Mystify**; **Spotify app** mode uses Spotify's own playback and does not read Mystify's downloads.
+- Podcasts, themes, and extensions are only in the Windows app.
 
 Download the [latest Android APK](https://github.com/kanokid/Mystify/releases), or [build the Android app](docs/app.md#build-the-android-app) yourself.
 

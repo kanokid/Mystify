@@ -235,4 +235,77 @@ class ScreensTest {
         rule.onNodeWithText("Spotify app").assertIsDisplayed()
         shot("17-playback-engine")
     }
+
+    private fun downloadsJson(playlists: String = "[]", active: String = "null", last: String = "null") =
+        """{"playlists":$playlists,"active":$active,"last":$last}"""
+
+    private val morningDownload = """{"uri":"spotify:playlist:c0","title":"Mornings","owner":"You","track_count":8,"total_ms":1712000}"""
+
+    private fun downloadProgress(canceling: Boolean = false) =
+        """{"uri":"spotify:playlist:c0","title":"Mornings","done":3,"total":8,"canceling":$canceling}"""
+
+    @Test
+    fun offlinePlaylistDownloadStatesAndControls() {
+        fill()
+        var state = downloadsJson(playlists = "[$morningDownload]")
+        core.answers["downloads"] = { json.parseToJsonElement(state) }
+        core.on = { op, _ ->
+            state = when (op) {
+                "download_remove" -> downloadsJson()
+                "download_start" -> downloadsJson(playlists = "[$morningDownload]", active = downloadProgress())
+                "download_cancel" -> downloadsJson(playlists = "[$morningDownload]", active = downloadProgress(canceling = true))
+                else -> state
+            }
+        }
+        val model = show()
+        rule.waitUntil(5_000) { model.downloads != null }
+
+        rule.onNodeWithText("Library").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Mornings").fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodesWithContentDescription("Downloaded").onFirst().assertExists()
+        shot("19-library-downloaded")
+
+        rule.onAllNodesWithText("Mornings").onFirst().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Available offline").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Downloaded. Remove download").assertExists()
+        shot("20-playlist-downloaded")
+
+        rule.onNodeWithContentDescription("Downloaded. Remove download").performClick()
+        rule.onNodeWithText("Remove download?").assertIsDisplayed()
+        rule.onNodeWithText("This deletes the downloaded songs for Mornings from this phone.").assertExists()
+        shot("21-remove-download")
+        rule.onNodeWithText("Keep").performClick()
+        rule.onNodeWithContentDescription("Downloaded. Remove download").assertExists()
+
+        rule.onNodeWithContentDescription("Downloaded. Remove download").performClick()
+        rule.onNodeWithText("Remove").performClick()
+        rule.waitUntil(5_000) { !model.isDownloaded("spotify:playlist:c0") }
+        rule.onNodeWithContentDescription("Download for offline").assertExists()
+
+        rule.onNodeWithContentDescription("Download for offline").performClick()
+        rule.waitUntil(5_000) { model.downloads?.active != null }
+        rule.onNodeWithText("Downloading 3 of 8").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Cancel download").assertExists()
+        shot("22-playlist-downloading")
+
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Downloading Mornings").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("3 of 8 songs").assertIsDisplayed()
+        shot("23-library-progress")
+
+        rule.onNodeWithContentDescription("Cancel download").performClick()
+        rule.waitUntil(5_000) { model.downloads?.active?.canceling == true }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Canceling download").fetchSemanticsNodes().isNotEmpty() }
+
+        state = downloadsJson(
+            playlists = "[$morningDownload]",
+            last = """{"serial":1,"uri":"spotify:playlist:c0","title":"Mornings","ok":true,"error":null}""",
+        )
+        pass(700)
+        rule.waitUntil(5_000) { model.downloads?.active == null && model.isDownloaded("spotify:playlist:c0") }
+        rule.onAllNodesWithContentDescription("Downloaded").onFirst().assertExists()
+        assertTrue(core.calls.any { it.first == "download_start" })
+        assertTrue(core.calls.any { it.first == "download_cancel" })
+        assertTrue(core.calls.any { it.first == "download_remove" })
+    }
 }

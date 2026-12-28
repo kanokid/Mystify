@@ -142,7 +142,7 @@ fun SettingsSheet(model: MystifyModel, close: () -> Unit) = Drawer(close) {
     Line(
         if (native) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
         "In Mystify",
-        "Experimental engine. Spotify may refuse its audio license for this login.",
+        "Experimental engine. Plays downloaded playlists offline. Spotify may refuse its audio license for this login.",
         tint = if (native) Accent else White,
     ) { model.setNativeMode(true); close() }
     Line(

@@ -191,6 +191,42 @@ data class ConnectState(
     val player: RemotePlayer? = null,
 )
 
+// Offline downloads
+
+@Serializable
+data class OfflinePlaylistInfo(
+    val uri: String,
+    val title: String = "",
+    val owner: String = "",
+    val trackCount: Int = 0,
+    val totalMs: Long = 0,
+)
+
+@Serializable
+data class DownloadProgress(
+    val uri: String,
+    val title: String = "",
+    val done: Int = 0,
+    val total: Int = 0,
+    val canceling: Boolean = false,
+)
+
+@Serializable
+data class DownloadEvent(
+    val serial: Long = 0,
+    val uri: String = "",
+    val title: String = "",
+    val ok: Boolean = false,
+    val error: String? = null,
+)
+
+@Serializable
+data class DownloadsState(
+    val playlists: List<OfflinePlaylistInfo> = emptyList(),
+    val active: DownloadProgress? = null,
+    val last: DownloadEvent? = null,
+)
+
 /** The native Rust player's snapshot. [error] is a safe label, never raw Spotify text. */
 @Serializable
 data class NativeState(

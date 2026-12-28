@@ -788,42 +788,26 @@ async fn download_playlist_job(
     if uris.is_empty() {
         return DownloadOutcome::Failed(tr("No playable tracks in this playlist.").into());
     }
-    let total = uris.len();
-    j.send(Event::DownloadProgress(
-        playlist.uri.clone(),
-        playlist.title.clone(),
-        0,
-        total,
-    ));
     let sp = SpClient::new(j.api.clone()).with_quality(quality);
-    for (idx, track_uri) in uris.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            return DownloadOutcome::Cancelled;
-        }
-        if !cache.is_pinned(track_uri) {
-            let result = wait_or_cancel(download_track(&sp, cache, track_uri), cancel).await;
-            match result {
-                None => return DownloadOutcome::Cancelled,
-                Some(Err(e)) => {
-                    if cancel.load(Ordering::Relaxed) {
-                        return DownloadOutcome::Cancelled;
-                    }
-                    return DownloadOutcome::Failed(download_error(&e));
-                }
-                Some(Ok(())) => {}
-            }
-        }
+    let result = mystify_core::downloads::download_playlist(&sp, cache, &playlist, cancel, |done, total| {
         j.send(Event::DownloadProgress(
             playlist.uri.clone(),
             playlist.title.clone(),
-            idx + 1,
+            done,
             total,
         ));
+    })
+    .await;
+    match result {
+        Ok(()) => DownloadOutcome::Done(Box::new(playlist)),
+        Err(mystify_core::downloads::DownloadError::Cancelled) => DownloadOutcome::Cancelled,
+        Err(mystify_core::downloads::DownloadError::Empty) => {
+            DownloadOutcome::Failed(tr("No playable tracks in this playlist.").into())
+        }
+        Err(mystify_core::downloads::DownloadError::Spotify(e)) => {
+            DownloadOutcome::Failed(download_error(&e))
+        }
     }
-    if cancel.load(Ordering::Relaxed) {
-        return DownloadOutcome::Cancelled;
-    }
-    DownloadOutcome::Done(Box::new(playlist))
 }
 
 async fn export_tracks_job(
@@ -933,27 +917,6 @@ fn export_error(e: &SpotifyError) -> String {
     } else {
         tr("Couldn't download this track. Check your connection and try again.").into()
     }
-}
-
-async fn download_track(
-    sp: &SpClient,
-    cache: &AudioCache,
-    track_uri: &str,
-) -> Result<(), SpotifyError> {
-    let resolved = sp
-        .resolved_track_uri(track_uri)
-        .await
-        .unwrap_or_else(|| track_uri.to_string());
-    if let Some((format, data)) = cache.get(track_uri) {
-        return cache.put_pinned(track_uri, format, &data);
-    }
-    if resolved != track_uri {
-        if let Some((format, data)) = cache.get(&resolved) {
-            return cache.put_pinned(track_uri, format, &data);
-        }
-    }
-    let (format, data) = sp.fetch_decrypted_ogg(&resolved).await?;
-    cache.put_pinned(track_uri, format, &data)
 }
 
 fn download_error(e: &SpotifyError) -> String {

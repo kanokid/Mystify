@@ -3,6 +3,7 @@
 
 mod api;
 mod connect;
+mod offline;
 mod player;
 mod view;
 include!(concat!(env!("OUT_DIR"), "/connect/mod.rs"));

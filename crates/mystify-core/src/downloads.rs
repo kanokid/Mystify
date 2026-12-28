@@ -15,9 +15,11 @@ use crate::user_data;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 pub fn canonical_uri(uri: &str) -> String {
-    if uri == LIKED_SONGS_URI || uri == LIKED_SONGS_PLAYLIST_ID {
+    if uri == LIKED_SONGS_URI || uri == LIKED_SONGS_PLAYLIST_ID || uri.ends_with(":collection") {
         COLLECTION_TRACKS_URI.to_string()
     } else {
         uri.to_string()
@@ -97,6 +99,93 @@ impl OfflinePlaylist {
         }
         out
     }
+}
+
+/// Why a playlist download stopped before it finished.
+#[derive(Debug)]
+pub enum DownloadError {
+    Cancelled,
+    Empty,
+    Spotify(SpotifyError),
+}
+
+async fn wait_or_cancel<F: std::future::Future>(fut: F, cancel: &AtomicBool) -> Option<F::Output> {
+    tokio::pin!(fut);
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        tokio::select! {
+            out = &mut fut => return Some(out),
+            _ = tokio::time::sleep(Duration::from_millis(120)) => {}
+        }
+    }
+}
+
+/// Downloads one track into the pinned store, reusing audio that is already cached.
+pub async fn download_track(
+    sp: &crate::SpClient,
+    cache: &AudioCache,
+    track_uri: &str,
+) -> Result<(), SpotifyError> {
+    let resolved = sp
+        .resolved_track_uri(track_uri)
+        .await
+        .unwrap_or_else(|| track_uri.to_string());
+    if let Some((format, data)) = cache.get(track_uri) {
+        return cache.put_pinned(track_uri, format, &data);
+    }
+    if resolved != track_uri {
+        if let Some((format, data)) = cache.get(&resolved) {
+            return cache.put_pinned(track_uri, format, &data);
+        }
+    }
+    let (format, data) = sp.fetch_decrypted_ogg(&resolved).await?;
+    cache.put_pinned(track_uri, format, &data)
+}
+
+/// Downloads every playable track of `playlist` into `cache`, skipping tracks
+/// that are already pinned. Calls `progress(done, total)` before the first
+/// track and after each one finishes.
+pub async fn download_playlist(
+    sp: &crate::SpClient,
+    cache: &AudioCache,
+    playlist: &OfflinePlaylist,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(usize, usize),
+) -> Result<(), DownloadError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(DownloadError::Cancelled);
+    }
+    let uris = playlist.download_uris();
+    if uris.is_empty() {
+        return Err(DownloadError::Empty);
+    }
+    let total = uris.len();
+    progress(0, total);
+    for (idx, track_uri) in uris.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(DownloadError::Cancelled);
+        }
+        if !cache.is_pinned(track_uri) {
+            let result = wait_or_cancel(download_track(sp, cache, track_uri), cancel).await;
+            match result {
+                None => return Err(DownloadError::Cancelled),
+                Some(Err(e)) => {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(DownloadError::Cancelled);
+                    }
+                    return Err(DownloadError::Spotify(e));
+                }
+                Some(Ok(())) => {}
+            }
+        }
+        progress(idx + 1, total);
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err(DownloadError::Cancelled);
+    }
+    Ok(())
 }
 
 /// File extension of decrypted Spotify audio for an export.
@@ -222,6 +311,14 @@ impl OfflineManifest {
     pub fn insert(&mut self, mut playlist: OfflinePlaylist) {
         playlist.uri = canonical_uri(&playlist.uri);
         self.playlists.insert(playlist.uri.clone(), playlist);
+    }
+
+    /// A saved track with this URI, if it is in one of the downloaded playlists.
+    pub fn track(&self, uri: &str) -> Option<&Track> {
+        self.playlists
+            .values()
+            .flat_map(|p| p.tracks.iter())
+            .find(|t| t.uri == uri)
     }
 
     pub fn remove_playlist_and_unpin(
@@ -489,6 +586,67 @@ mod tests {
         t.title = "CON".into();
         t.artist_names.clear();
         assert_eq!(export_file_base(&t), "_CON");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn collection_aliases_and_saved_tracks_are_found() {
+        let mut manifest = OfflineManifest::default();
+        manifest.insert(OfflinePlaylist::from(&page(
+            LIKED_SONGS_URI,
+            "Liked Songs",
+            vec![track("a", "A")],
+        )));
+        assert!(manifest.get("spotify:user:ana:collection").is_some());
+        assert_eq!(manifest.track("spotify:track:a").unwrap().title, "A");
+        assert!(manifest.track("spotify:track:missing").is_none());
+    }
+
+    #[tokio::test]
+    async fn pinned_tracks_download_without_network() {
+        let dir = temp("pinned-download");
+        let cache = AudioCache::new(dir.join("audio"), 1024);
+        let data = vec![5u8; 128];
+        for id in ["a", "b"] {
+            cache
+                .put_pinned(&format!("spotify:track:{id}"), 2, &data)
+                .unwrap();
+        }
+        let playlist = OfflinePlaylist::from(&page(
+            "spotify:playlist:one",
+            "Road",
+            vec![track("a", "A"), track("b", "B")],
+        ));
+        let sp = crate::SpClient::new(crate::ApiClient::new("test"));
+        let cancel = AtomicBool::new(false);
+        let mut seen = Vec::new();
+        let result = download_playlist(&sp, &cache, &playlist, &cancel, |done, total| {
+            seen.push((done, total));
+        })
+        .await;
+        assert!(result.is_ok());
+        assert_eq!(seen, vec![(0, 2), (1, 2), (2, 2)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn empty_and_cancelled_downloads_stop_early() {
+        let dir = temp("empty-cancel");
+        let cache = AudioCache::new(dir.join("audio"), 1024);
+        let sp = crate::SpClient::new(crate::ApiClient::new("test"));
+        let mut unplayable = track("a", "A");
+        unplayable.playable = false;
+        let empty = OfflinePlaylist::from(&page("spotify:playlist:one", "Road", vec![unplayable]));
+        let result = download_playlist(&sp, &cache, &empty, &AtomicBool::new(false), |_, _| {}).await;
+        assert!(matches!(result, Err(DownloadError::Empty)));
+
+        let playlist = OfflinePlaylist::from(&page(
+            "spotify:playlist:one",
+            "Road",
+            vec![track("a", "A")],
+        ));
+        let result = download_playlist(&sp, &cache, &playlist, &AtomicBool::new(true), |_, _| {}).await;
+        assert!(matches!(result, Err(DownloadError::Cancelled)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

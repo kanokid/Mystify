@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import app.mystify.android.core.AlbumPage
 import app.mystify.android.core.ArtistPage
 import app.mystify.android.core.Core
+import app.mystify.android.core.DownloadsState
 import app.mystify.android.core.Home
 import app.mystify.android.core.Library
 import app.mystify.android.core.LoginCode
@@ -89,6 +90,7 @@ class MystifyModel(private val services: Services) : ViewModel() {
     var facet by mutableStateOf(""); private set
     var refreshing by mutableStateOf(false); private set
     var localSongs by mutableStateOf<List<LocalSong>?>(null); private set
+    var downloads by mutableStateOf<DownloadsState?>(null); private set
 
     /** The label of the last problem, until the interface has shown it. */
     var problem by mutableStateOf<String?>(null)
@@ -97,6 +99,9 @@ class MystifyModel(private val services: Services) : ViewModel() {
 
     private var login: Job? = null
     private var search: Job? = null
+    private var downloadWatch: Job? = null
+    private var downloadsSeen = 0L
+    private var downloadsLoaded = false
     private var onScreen = false
 
     init {
@@ -126,7 +131,12 @@ class MystifyModel(private val services: Services) : ViewModel() {
             return
         }
         playback.setScreenVisible(on)
-        if (on) services.watch.start() else services.watch.stop()
+        if (on) {
+            services.watch.start()
+            refreshDownloads()
+        } else {
+            services.watch.stop()
+        }
     }
 
     private fun enter() {
@@ -134,6 +144,7 @@ class MystifyModel(private val services: Services) : ViewModel() {
         playback.setScreenVisible(onScreen)
         if (onScreen) services.watch.start()
         attempt(quiet = true) { profile = core.get("profile") }
+        refreshDownloads()
     }
 
     // Login
@@ -185,6 +196,10 @@ class MystifyModel(private val services: Services) : ViewModel() {
         playback.onSignedOut()
         viewModelScope.launch { playback.stopNative() }
         services.watch.forget()
+        downloadWatch?.cancel()
+        downloadWatch = null
+        downloads = null
+        downloadsLoaded = false
         pages.clear()
         saved.clear()
         stacks.forEach { (tab, stack) -> stack.clear(); stack += Route.Root(tab) }
@@ -380,6 +395,76 @@ class MystifyModel(private val services: Services) : ViewModel() {
     fun queue(uri: String, next: Boolean) = attempt {
         playback.queue(uri, next)
         note = if (next) "Plays next" else "Added to the queue"
+    }
+
+    // Downloads
+
+    private fun refreshDownloads() {
+        viewModelScope.launch {
+            try {
+                applyDownloads(core.get<DownloadsState>("downloads"))
+            } catch (e: Problem) {
+                if (e.label == "signed_out") signedOut()
+            }
+        }
+    }
+
+    private fun applyDownloads(next: DownloadsState) {
+        downloads = next
+        val last = next.last
+        if (last != null) {
+            if (!downloadsLoaded) {
+                downloadsSeen = maxOf(downloadsSeen, last.serial)
+            } else if (last.serial > downloadsSeen) {
+                downloadsSeen = last.serial
+                when {
+                    last.ok -> note = "Downloaded ${last.title.ifEmpty { "playlist" }}"
+                    last.error == "cancelled" -> note = "Download canceled"
+                    last.error == "signed_out" -> signedOut()
+                    else -> problem = last.error ?: "download_failed"
+                }
+            }
+        }
+        downloadsLoaded = true
+        if (next.active != null) ensureDownloadWatch()
+    }
+
+    private fun ensureDownloadWatch() {
+        if (downloadWatch?.isActive == true) return
+        downloadWatch = viewModelScope.launch {
+            while (true) {
+                delay(400)
+                val next = try {
+                    core.get<DownloadsState>("downloads")
+                } catch (e: Problem) {
+                    if (e.label == "signed_out") signedOut()
+                    break
+                }
+                applyDownloads(next)
+                if (next.active == null) break
+            }
+        }
+    }
+
+    private fun canonicalDownload(uri: String) = if (uri == LIKED || uri.endsWith(":collection")) "spotify:collection:tracks" else uri
+
+    fun isDownloaded(uri: String): Boolean = downloads?.playlists?.any { it.uri == canonicalDownload(uri) } == true
+
+    fun startDownload(uri: String, title: String) = attempt {
+        core.run("download_start", "uri" to uri, "title" to title)
+        downloadWatch?.cancel()
+        downloadWatch = null
+        applyDownloads(core.get("downloads"))
+    }
+
+    fun cancelDownload() = attempt {
+        core.run("download_cancel")
+        applyDownloads(core.get("downloads"))
+    }
+
+    fun removeDownload(uri: String) = attempt {
+        core.run("download_remove", "uri" to uri)
+        applyDownloads(core.get("downloads"))
     }
 
     fun menuOf(now: Now) = MenuSong(now.song.uri, now.song.title, now.song.artist, now.song.image, now.albumUri, now.artistUri)
